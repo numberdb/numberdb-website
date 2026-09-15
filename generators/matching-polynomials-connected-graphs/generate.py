@@ -1,12 +1,12 @@
-"""Matching polynomials of connected graphs -- numberdb.org/T239
+"""Signed matching polynomials of connected graphs -- numberdb.org/T239
 
 For every connected simple graph G on at most seven vertices, named by its
-canonical graph6 string, this stores two forms:
+canonical graph6 string, this stores
 
     mu(G, x) = sum_k (-1)^k m_k x^(n - 2k),
-    M(G, x) = sum_k m_k x^k,
 
-where m_k is the number of k-edge matchings of G.
+where n is the number of vertices and m_k is the number of k-edge matchings
+of G.
 
 Run it with SageMath:
 
@@ -16,7 +16,7 @@ Run it with SageMath:
 
 The generator counts matchings directly from edge subsets. This keeps the
 arithmetic in ZZ and gives an independent path to compare with Sage's
-matching_polynomial() for the signed form.
+matching_polynomial().
 """
 
 import os
@@ -33,7 +33,6 @@ from sage.rings.polynomial.polynomial_ring_constructor import PolynomialRing
 
 T239 = "T239"
 MAX_VERTICES = 7
-FORMS = ("signed", "generating")
 
 _R = PolynomialRing(ZZ, "x")
 _x = _R.gen()
@@ -76,6 +75,7 @@ NAMES = {
     "F~~~w": "complete graph $K_7$",
 }
 
+
 def _key_from_stdin():
     if os.environ.get("NUMBERDB_KEY_FROM_STDIN") != "1":
         return
@@ -105,10 +105,6 @@ def graph_from_key(key):
     return Graph(str(key))
 
 
-def _edge_subsets(edges, size):
-    return combinations(edges, size)
-
-
 @lru_cache(maxsize=None)
 def matching_counts(key):
     graph = graph_by_key().get(key)
@@ -120,7 +116,7 @@ def matching_counts(key):
     counts[0] = ZZ(1)
     for size in range(1, limit + 1):
         total = ZZ(0)
-        for chosen in _edge_subsets(edges, size):
+        for chosen in combinations(edges, size):
             used = []
             for edge in chosen:
                 used.extend(edge)
@@ -131,114 +127,52 @@ def matching_counts(key):
 
 
 @lru_cache(maxsize=None)
-def matching_polynomial(key, form):
+def signed_matching_polynomial(key):
     counts = matching_counts(key)
     graph = graph_by_key().get(key)
     if graph is None:
         graph = graph_from_key(key)
     n = graph.num_verts()
-
-    if form == "signed":
-        return sum(
-            _R((-1) ** k) * _R(count) * _x ** (n - 2 * k)
-            for k, count in enumerate(counts)
-        )
-    if form == "generating":
-        return sum(_R(count) * _x ** k for k, count in enumerate(counts))
-    raise ValueError("unknown form %r" % (form,))
+    return sum(
+        _R((-1) ** k) * _R(count) * _x ** (n - 2 * k)
+        for k, count in enumerate(counts)
+    )
 
 
-def entry_comment(key, form):
-    del form
+def entry_comment(key):
     if key in NAMES:
         return "This is the %s." % NAMES[key]
     return ""
 
 
-class MatchingPolynomialsOfConnectedGraphs(numberdb.Generator):
+class SignedMatchingPolynomialsOfConnectedGraphs(numberdb.Generator):
 
     table = os.environ.get("NUMBERDB_TABLE", T239)
-    parameters = ("g", "form")
+    parameters = ("g",)
     type = "Z[]"
     rigour = "exact"
 
     def enumerate(self, max_vertices=MAX_VERTICES):
         for key, _graph in connected_graphs(max_vertices):
-            for form in FORMS:
-                yield {"g": key, "form": form}
+            yield {"g": key}
 
     def value(self, params, digits):
+        del digits
         key = params["g"]
-        form = params["form"]
-        entry = {"number": matching_polynomial(key, form)}
-        comment = entry_comment(key, form)
+        entry = {"number": signed_matching_polynomial(key)}
+        comment = entry_comment(key)
         if comment:
             entry["comment"] = comment
         return entry
 
 
-def fill_draft_once(generator, message):
-    """Fill a fresh draft without the empty upsert probe."""
-    from numberdb._generate import (
-        _check_precision,
-        _check_rigour,
-        _producer,
-        _run_name,
-        _source_files,
-    )
-    from numberdb._write import Entries, attach, submit_entries, to_text
-
-    table = generator.table
-    run = _run_name(generator)
-    entries = Entries(*generator.parameters)
-
-    for params in generator.enumerate():
-        params = dict(params)
-        wanted = generator.digits_for(params)
-        entry = generator._entry(params, wanted)
-        value = entry["number"]
-        identity = ",".join(str(params[name]) for name in generator.parameters)
-        _check_rigour(generator, table, identity, value)
-
-        written = to_text(value, wanted, generator.format)
-        _check_precision(table, identity, written, wanted, lowering=False)
-
-        record = dict(entry)
-        record.pop("digits", None)
-        entries.add(**params, **record, digits=wanted)
-
-    answer = submit_entries(
-        table,
-        entries,
-        message=message,
-        produced_by=_producer(generator),
-        upsert=False,
-        run=run,
-        rigour=generator.rigour,
-    )
-
-    files = _source_files(generator)
-    stored = []
-    for name, body in sorted(files.items()):
-        attach(table, name, body, run=run, message=message,
-               rigour=generator.rigour)
-        stored.append(name)
-
-    return {
-        "tid": answer.get("tid", table),
-        "revision": answer.get("revision"),
-        "entries": len(entries),
-        "files": stored,
-    }
-
-
 if __name__ == "__main__":
     _key_from_stdin()
-    generator = MatchingPolynomialsOfConnectedGraphs()
+    generator = SignedMatchingPolynomialsOfConnectedGraphs()
     if os.environ.get("NUMBERDB_PUBLISH") == "1" or "--publish" in sys.argv:
-        print(fill_draft_once(
-            generator,
-            message="matching polynomials of connected graphs"))
+        print(generator.publish(
+            message="signed matching polynomials of connected graphs",
+            assisted_by=os.environ.get("NUMBERDB_ASSISTED_BY", "")))
     else:
         report = generator.verify(sample=None)
         print(report)
