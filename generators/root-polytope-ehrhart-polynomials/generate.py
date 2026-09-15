@@ -1,8 +1,8 @@
-"""Ehrhart and h-star polynomials of root polytopes -- numberdb.org/T233
+"""Ehrhart polynomials of root polytopes -- numberdb.org/T233
 
 For the irreducible crystallographic root systems this stores the Ehrhart
 polynomial L_Phi(t) of the full root polytope P_Phi = conv(Phi), in the root
-lattice, and its h-star polynomial h^*_{P_Phi}(z).
+lattice.
 
 Run it with SageMath:
 
@@ -10,9 +10,9 @@ Run it with SageMath:
     $ sage -python generate.py            # check the table against this code
     $ sage -python generate.py --publish  # fill the draft, with NUMBERDB_API_KEY set
 
-The h-star rows use the closed forms for the coordinator polynomials of root
-lattices. The Ehrhart rows are computed from those rows by the exact binomial
-transform
+The h-star polynomials of numberdb.org/T243 use the closed forms for the
+coordinator polynomials of root lattices. These Ehrhart polynomials are
+computed from those polynomials by the exact binomial transform
 
     L_Phi(t) = sum_i h_i^* binomial(t + d - i, d),  d = rank(Phi).
 
@@ -42,8 +42,6 @@ EXCEPTIONAL_H_STAR = {
 
 _T = PolynomialRing(QQ, "t")
 _t = _T.gen()
-_Z = PolynomialRing(QQ, "z")
-_z = _Z.gen()
 
 
 def choose(n, k):
@@ -97,10 +95,6 @@ def h_star_coefficients(root_type):
     raise ValueError("unknown root type %r" % (root_type,))
 
 
-def h_star_polynomial(root_type):
-    return sum(QQ(c) * _z ** i for i, c in enumerate(h_star_coefficients(root_type)))
-
-
 def ehrhart_polynomial(root_type):
     coefficients = h_star_coefficients(root_type)
     degree = len(coefficients) - 1
@@ -126,93 +120,23 @@ def root_types(up_to_rank=CLASSICAL_UP_TO_RANK):
 class RootPolytopeEhrhartPolynomials(numberdb.Generator):
 
     table = os.environ.get("NUMBERDB_TABLE", T233)
-    parameters = ("type", "form")
+    parameters = ("type",)
     type = "Q[]"
     rigour = "exact"
 
     def enumerate(self, up_to_rank=CLASSICAL_UP_TO_RANK):
         for root_type in root_types(up_to_rank):
-            yield {"type": root_type, "form": "ehrhart"}
-            yield {"type": root_type, "form": "h-star"}
+            yield {"type": root_type}
 
     def value(self, params, digits):
-        root_type = params["type"]
-        form = params["form"]
-        if form == "ehrhart":
-            return {
-                "number": ehrhart_polynomial(root_type),
-                "param-latex": "$L_{%s}(t)$" % root_type,
-            }
-        if form == "h-star":
-            return {
-                "number": h_star_polynomial(root_type),
-                "param-latex": "$h^*_{%s}(z)$" % root_type,
-            }
-        raise ValueError("unknown form %r" % (form,))
-
-
-def fill_draft_once(generator, message):
-    """Fill a fresh draft without the empty upsert probe."""
-    from numberdb._generate import (
-        _check_precision,
-        _check_rigour,
-        _producer,
-        _run_name,
-        _source_files,
-    )
-    from numberdb._write import Entries, attach, submit_entries, to_text
-
-    table = generator.table
-    run = _run_name(generator)
-    entries = Entries(*generator.parameters)
-
-    for params in generator.enumerate():
-        params = dict(params)
-        wanted = generator.digits_for(params)
-        entry = generator._entry(params, wanted)
-        value = entry["number"]
-        identity = ",".join(str(params[name]) for name in generator.parameters)
-        _check_rigour(generator, table, identity, value)
-
-        written = to_text(value, wanted, generator.format)
-        _check_precision(table, identity, written, wanted, lowering=False)
-
-        record = dict(entry)
-        record.pop("digits", None)
-        entries.add(**params, **record, digits=wanted)
-
-    answer = submit_entries(
-        table,
-        entries,
-        message=message,
-        produced_by=_producer(generator),
-        upsert=False,
-        run=run,
-        rigour=generator.rigour,
-    )
-
-    files = _source_files(generator)
-    stored = []
-    for name, body in sorted(files.items()):
-        attach(table, name, body, run=run, message=message,
-               rigour=generator.rigour)
-        stored.append(name)
-
-    return {
-        "tid": answer.get("tid", table),
-        "revision": answer.get("revision"),
-        "entries": len(entries),
-        "files": stored,
-    }
+        return ehrhart_polynomial(params["type"])
 
 
 if __name__ == "__main__":
     _key_from_stdin()
     generator = RootPolytopeEhrhartPolynomials()
     if os.environ.get("NUMBERDB_PUBLISH") == "1" or "--publish" in sys.argv:
-        print(fill_draft_once(
-            generator,
-            message="root polytope Ehrhart and h-star polynomials"))
+        print(generator.publish(message="root polytope Ehrhart polynomials"))
     else:
         report = generator.verify(sample=None)
         print(report)
