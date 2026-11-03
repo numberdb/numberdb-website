@@ -80,7 +80,8 @@ than one server or key in a process, use `numberdb.Client` directly.
 
 import json
 from fractions import Fraction
-from typing import Any, Dict, List, Optional, Union
+from operator import index as integer_index
+from typing import Any, Dict, Iterator, List, Optional, Union
 
 from ._convert import Scalar, SupportsParent, to_exact
 from ._limits import (MAX_BATCH, SIGNIFICANT_DIGITS, bound_interval,
@@ -102,7 +103,7 @@ __all__ = ['search', 'search_many', 'search_text',
            'search_real_interval', 'search_real_ball',
            'search_complex_interval', 'search_complex_ball',
            'search_p_adic', 'search_polynomial',
-           'table', 'tag', 'configure', 'Client',
+           'table', 'list_tables', 'table_metadata', 'tag', 'configure', 'Client',
            'Result', 'Table', 'Tag', 'SearchResults',
            'RealInterval', 'ComplexInterval', 'PAdic', 'Polynomial', 'KINDS',
            'NumberDBError', 'TransportError', 'RateLimitError', 'UnauthorizedError',
@@ -352,6 +353,76 @@ def table(table_id: Union[int, str],
     field.
     """
     return (client or _default_client).request('api/table', {'id': table_id})
+
+
+def list_tables(include_drafts: bool = False, page_size: int = 100,
+                client: Optional[Client] = None) -> Iterator[Dict[str, Any]]:
+    """Iterate over the complete lightweight catalogue, fetching pages lazily.
+
+    Each dict contains ``tid``, ``title``, ``url``, ``status``, ``updated_at``
+    and ``created_by``. Published tables also include tags and current/reviewed
+    revision identifiers. No entries or attachment contents are downloaded.
+    ``updated_at`` is the head revision's creation time; an ongoing run can
+    amend its contents and digest without changing that date.
+
+    ``include_drafts=True`` requires a valid API key, not write permission.
+    Other authors' drafts expose only the same basic listing as the website.
+    This walks a live catalogue, not an atomic snapshot: reuse it during
+    planning, but refresh before creating a draft. Compare definitions rather
+    than treating a matching title or value as proof of duplication.
+    """
+    if isinstance(page_size, bool):
+        raise ValueError('page_size must be an integer from 1 to 500.')
+    try:
+        page_size = integer_index(page_size)
+    except TypeError:
+        raise ValueError('page_size must be an integer from 1 to 500.') from None
+    if not 1 <= page_size <= 500:
+        raise ValueError('page_size must be an integer from 1 to 500.')
+    used = client or _default_client
+    after: Optional[int] = None
+    while True:
+        payload = used.request('api/tables', {
+            'include_drafts': '1' if include_drafts else '0',
+            'limit': page_size, 'after': after,
+        })
+        records = payload.get('tables')
+        if not isinstance(records, list) or 'next_after' not in payload:
+            raise NumberDBError('Invalid catalogue response: missing tables or cursor.')
+        following = payload['next_after']
+        if following is not None and (
+                not records or type(following) is not int or following < 0
+                or (after is not None and following <= after)):
+            raise NumberDBError('Invalid catalogue response: cursor did not advance.')
+        for record in records:
+            if not isinstance(record, dict):
+                raise NumberDBError('Invalid catalogue response: table is not a record.')
+            yield record
+        if following is None:
+            return
+        after = following
+
+
+def table_metadata(table_id: Union[int, str],
+                   client: Optional[Client] = None) -> Dict[str, Any]:
+    """Read a table's definitions and conventions without its entries or files.
+
+    Accepts a numeric ID or T-number, e.g. 12, 'T12' or 't12'. The response
+    contains a catalogue record and a ``metadata`` mapping of supported prose
+    sections. Draft contents require the author's or a board member's key.
+
+    For discovery only: this is not a complete table document and mapping
+    order is not preserved. Fetch ``table(table_id)`` before preparing an edit;
+    never submit this partial response as a replacement for the stored table.
+    """
+    identifier = str(table_id)
+    if identifier.startswith(('T', 't')):
+        identifier = identifier[1:]
+    if (not identifier.isascii() or not identifier.isdecimal()
+            or len(identifier) > 10 or not 0 <= int(identifier) <= 2147483647):
+        raise ValueError('table_id must be a nonnegative numeric ID or T-number.')
+    return (client or _default_client).request(
+        'api/table/T%d/metadata' % int(identifier), {})
 
 
 def tag(name: str, client: Optional[Client] = None) -> Dict[str, Any]:

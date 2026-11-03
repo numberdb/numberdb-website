@@ -38,7 +38,8 @@ from . import (KINDS, Client, ComplexInterval, NumberDBError, PAdic,
                Polynomial,
                RateLimitError, RealInterval, Result, Searchable,
                SearchResults, Table, Tag, TransportError, UnauthorizedError,
-               UnsupportedNumberError, __version__, configure, table, tag)
+               UnsupportedNumberError, __version__, configure, table, tag,
+               list_tables, table_metadata)
 #Writing needs no Sage flavour of its own -- values go *in*, and a Sage
 #object is already understood wherever one is accepted -- but it has to be
 #reachable, or `import numberdb.sage as numberdb` is a drop-in replacement
@@ -64,7 +65,7 @@ __all__ = ['search', 'search_many', 'search_text',
            'search_real_interval', 'search_real_ball',
            'search_complex_interval', 'search_complex_ball',
            'search_p_adic', 'search_polynomial',
-           'table', 'tag', 'configure', 'Client',
+           'table', 'list_tables', 'table_metadata', 'tag', 'configure', 'Client',
            'Result', 'Table', 'SearchResults',
            'Tag',
            'RealInterval', 'ComplexInterval', 'PAdic', 'Polynomial', 'KINDS',

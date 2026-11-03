@@ -359,6 +359,44 @@ from `numberdb.NumberDBError`, so a single `except` covers it;
 `TransportError`, `RateLimitError`, `UnauthorizedError` and `UnsupportedNumberError` are the
 specific cases.
 
+## Discovering existing tables
+
+Search and the complete lightweight catalogue serve different purposes: search
+finds names and related subjects; enumeration reveals what exists without
+guessing keywords or downloading all the numerical entries.
+
+```python
+catalogue = list(numberdb.list_tables())
+for table in catalogue:
+    print(table['tid'], table['title'], table['status'])
+
+details = numberdb.table_metadata('T99')['metadata']
+print(details.get('Definition'))
+```
+
+These functions also work through `import numberdb.sage as numberdb` and accept
+an explicit `client=`. `list_tables()` lazily follows pages in numeric T-number
+order; `page_size` defaults to 100 and may be 1–500. It returns dictionaries,
+not search-result objects. Published records include tags, current/reviewed
+revision IDs and digests, and review status.
+
+With your own configured key, `list_tables(include_drafts=True)` also includes
+basic listings for work in progress. Read access does not require API write
+permission. Draft tags and revision details are omitted from the catalogue;
+only the author or a board member can fetch a draft's metadata. No numerical
+entries or attachment contents are returned by either helper.
+
+Use metadata to compare definitions, conventions and coverage, not just titles.
+The metadata response is partial and mapping order is not preserved: fetch the
+full document with `table()` before preparing an edit. Never submit metadata as
+a replacement table. Reuse the catalogue during planning, but refresh before
+creating a draft: pagination walks live data rather than a frozen snapshot.
+
+The REST equivalents are `GET /api/tables` (follow `next_after` as `after` until
+null, not zero: T0 is a valid table) and `GET /api/table/T99/metadata`. See the
+[API reference](https://numberdb.org/api/docs#catalogue) for authentication and
+conditional GET. These endpoints also support clients without the new helpers.
+
 ## Adding numbers
 
 Write the program that computes them, and publish it. That is the whole of
