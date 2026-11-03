@@ -18,6 +18,7 @@ module -- which is why a generator can no longer delete them by accident.
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Union
 
 #Nothing here is public. A program's one way in is `numberdb.publish`, and
@@ -427,8 +428,8 @@ def _is_written_zero(text):
         centre, _, radius = body.partition('+/-')
         return _is_written_zero(centre) and _is_written_zero(radius)
     try:
-        return float(body) == 0.0 and 'e' not in body.lower()
-    except ValueError:
+        return Decimal(body).is_zero()
+    except InvalidOperation:
         return False
 
 

@@ -1857,6 +1857,25 @@ class TestAComplexNumberIsAPairOfComponents:
         value = numberdb.ComplexInterval(0, -1)
         assert to_text(value) == '0 + i * -1'
 
+    def test_decimal_underflow_does_not_erase_an_imaginary_part(self):
+        from numberdb._write import _complex_text
+
+        small = '0.' + '0' * 400 + '1'
+        assert _complex_text('2', small) == '2 + i * ' + small
+
+    def test_decimal_underflow_does_not_erase_uncertainty(self):
+        from numberdb._write import _complex_text
+
+        radius = '0.' + '0' * 400 + '1'
+        imaginary = '[0 +/- ' + radius + ']'
+        assert _complex_text('2', imaginary) == '2 + i * ' + imaginary
+
+    def test_scientific_notation_distinguishes_zero_from_a_small_value(self):
+        from numberdb._write import _complex_text
+
+        assert _complex_text('2', '0e-400') == '2'
+        assert _complex_text('2', '1e-400') == '2 + i * 1e-400'
+
     def test_neither_half_exact_is_unchanged(self):
         part = self.sqrt3_over_2()
         value = numberdb.ComplexInterval(part, part)
@@ -1941,8 +1960,8 @@ class TestExactMeansTwoDifferentThings:
         declared = numberdb.ComplexInterval(Fraction(3, 2), 0)
         computed = numberdb.ComplexInterval(
             numberdb.RealInterval(Fraction(3, 2), Fraction(3, 2)), 0)
-        assert to_text(declared) == '3/2 + i * 0'
-        assert to_text(computed) == '[3/2, 3/2] + i * 0'
+        assert to_text(declared) == '3/2'
+        assert to_text(computed) == '[3/2, 3/2]'
 
     def test_a_zero_width_interval_alone_is_written_as_one(self):
         assert to_text(numberdb.RealInterval(2, 2)) == '[2, 2]'
@@ -1951,7 +1970,7 @@ class TestExactMeansTwoDifferentThings:
     def test_where_it_is_not_dyadic_only_the_declaration_can_say_it(self):
         #No binary interval pins 1/13, so an interval around it is a decimal.
         declared = numberdb.ComplexInterval(Fraction(1, 13), 0)
-        assert to_text(declared) == '1/13 + i * 0'
+        assert to_text(declared) == '1/13'
         near = numberdb.ComplexInterval(
             numberdb.RealInterval(Fraction(76923, 10 ** 6),
                                   Fraction(76924, 10 ** 6)), 0)
