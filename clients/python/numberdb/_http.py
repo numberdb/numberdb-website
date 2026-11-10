@@ -12,6 +12,7 @@ without a network or a server, which is why these tests run anywhere.
 import http.client
 import json
 import os
+import re
 import threading
 import urllib.error
 import urllib.parse
@@ -206,11 +207,17 @@ class Client:
     def submit(self, path: str, document: str,
                headers: Optional[Dict[str, str]] = None,
                method: str = 'POST') -> Dict[str, Any]:
-        """POST ``document`` to ``path``, returning parsed JSON.
+        """Send ``document`` to ``path``, returning parsed JSON.
 
         Writing needs a key, so this refuses before reaching the network when
         there is none: a script that has forgotten its key should be told that,
         not handed a 401 it has to interpret.
+
+        Content POSTs and PUTs require explicit ``X-Engine`` and ``X-Model``
+        declarations, supplied by ``NUMBERDB_ENGINE`` / ``NUMBERDB_MODEL``
+        or by ``headers``. Both must be ``none`` for a non-AI upload. Caller
+        headers override environment headers case-insensitively; missing or
+        conflicting declarations fail before a request is sent.
 
         Errors here arrive as HTTP status rather than as an ``error`` field, so
         the body is read on failure too -- the server explains what was wrong
@@ -230,7 +237,24 @@ class Client:
                    'User-Agent': _user_agent(),
                    'X-NumberDB-API-Version': API_VERSION,
                    'Authorization': 'Bearer %s' % (key,)}
-        sending.update(headers or {})
+        method = method.upper()
+        content_write = _is_content_write(url, method)
+        if content_write:
+            from ._generate import _assisted_by
+            from ._write import provenance_headers
+
+            producer = 'numberdb-python'
+            assistance = _assisted_by()
+            if assistance:
+                producer += ', assisted by %s' % (assistance,)
+            sending.update({'X-Produced-By': producer[:100],
+                            'X-NumberDB-Client': _user_agent()})
+            sending.update(provenance_headers())
+        sending = {name.lower(): value for name, value in sending.items()}
+        sending.update({name.lower(): value
+                        for name, value in (headers or {}).items()})
+        if content_write:
+            _validate_provenance(sending)
 
         request = urllib.request.Request(url, data=body, headers=sending,
                                          method=method)
@@ -301,6 +325,70 @@ class Client:
             return UnauthorizedError('the server rejected the API key (HTTP %d)'
                                 % (error.code,))
         return TransportError('HTTP %d from %s' % (error.code, error.url))
+
+
+def _is_content_write(url: str, method: str) -> bool:
+    path = urllib.parse.unquote(urllib.parse.urlsplit(url).path).rstrip('/')
+    return method in ('POST', 'PUT') and re.search(
+        r'(?:^|/)api/(?:tables|table/[Tt]?[0-9]+(?:/entries|/file/.+)?)$',
+        path) is not None
+
+
+_PROVENANCE_HELP = (
+    'Set both NUMBERDB_ENGINE and NUMBERDB_MODEL to the actual AI engine and '
+    'model, or pass X-Engine and X-Model in Client.submit(headers=...). '
+    'For an explicitly non-AI upload, set both to "none". '
+    'Absence and placeholders are not a non-AI declaration.')
+
+_PROVENANCE_PLACEHOLDERS = frozenset({
+    '', 'unknown', 'unknown engine', 'unknown model', 'not known',
+    'not recorded', 'unrecorded', 'not specified', 'unspecified',
+    'not provided', 'not supplied', 'not available', 'not applicable',
+    'not set', 'unset', 'undefined', 'null', 'nil', 'na', 'n a',
+    'tbd', 'todo', 'placeholder', 'engine', 'model', 'your engine',
+    'your model', 'your engine name', 'your model name', 'your model id',
+    'human', 'manual', 'no ai', 'non ai',
+})
+
+
+def _validate_provenance(headers: Dict[str, str]) -> None:
+    """Validate the final, case-normalised headers, without inferring identity."""
+    from ._generate import _assisted_by
+
+    for name in ('X-Engine', 'X-Model'):
+        value = headers.get(name.lower())
+        if not isinstance(value, str):
+            raise NumberDBError('%s is missing or invalid. %s'
+                                % (name, _PROVENANCE_HELP))
+        value = value.strip()
+        normalised = re.sub(r'[\W_]+', ' ', value.casefold()).strip()
+        if (len(value) > 80 or not value.isprintable()
+                or normalised in _PROVENANCE_PLACEHOLDERS
+                or (value.startswith('<') and value.endswith('>'))
+                or (normalised == 'none' and value.casefold() != 'none')
+                or any(ord(character) < 32 or ord(character) == 127
+                       for character in value)):
+            raise NumberDBError('%s is empty, invalid or a placeholder. %s'
+                                % (name, _PROVENANCE_HELP))
+        headers[name.lower()] = ('none' if value.casefold() == 'none'
+                                 else value)
+
+    no_engine = headers['x-engine'] == 'none'
+    no_model = headers['x-model'] == 'none'
+    if no_engine != no_model:
+        raise NumberDBError(
+            'X-Engine and X-Model must both be "none" for a non-AI upload. '
+            + _PROVENANCE_HELP)
+    producers = (headers.get('x-produced-by', ''),
+                 headers.get('x-producedby', ''))
+    if no_engine and (_assisted_by() or any(
+            re.search(r'\bassisted[\s_-]+by\b', producer, re.IGNORECASE)
+            for producer in producers)):
+        raise NumberDBError(
+            'The non-AI declaration conflicts with NUMBERDB_ASSISTED_BY or '
+            'assisted-by producer text. Declare the actual X-Engine and '
+            'X-Model, or remove the assistance claim only if this upload '
+            'really is non-AI. ' + _PROVENANCE_HELP)
 
 
 def _user_agent():

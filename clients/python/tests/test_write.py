@@ -31,6 +31,13 @@ PREFLIGHT = 'checking that this table can be written to'
 
 
 @pytest.fixture(autouse=True)
+def explicit_non_ai_publish(monkeypatch, isolated_provenance_environment):
+    """These deterministic fixture computations declare no AI assistance."""
+    monkeypatch.setenv('NUMBERDB_ENGINE', 'none')
+    monkeypatch.setenv('NUMBERDB_MODEL', 'none')
+
+
+@pytest.fixture(autouse=True)
 def cache_in_a_temporary_place(tmp_path, monkeypatch):
     """Never the developer's real cache.
 
@@ -1784,6 +1791,8 @@ class TestWhoRanThePublish:
         assert 'assisted by' not in self._produced_by(server)
 
     def test_the_environment_names_the_tool(self, monkeypatch):
+        monkeypatch.setenv('NUMBERDB_ENGINE', 'claude-code')
+        monkeypatch.setenv('NUMBERDB_MODEL', 'claude-opus-5')
         monkeypatch.setenv('NUMBERDB_ASSISTED_BY', 'claude-opus-5')
         server = Server()
         self.Probe().publish(client=server.client())
@@ -1791,6 +1800,8 @@ class TestWhoRanThePublish:
 
     def test_an_argument_overrides_the_environment(self, monkeypatch):
         #So a caller that knows better than its own environment can say so.
+        monkeypatch.setenv('NUMBERDB_ENGINE', 'codex-cli')
+        monkeypatch.setenv('NUMBERDB_MODEL', 'gpt-5.2')
         monkeypatch.setenv('NUMBERDB_ASSISTED_BY', 'stale-name')
         server = Server()
         self.Probe().publish(client=server.client(), assisted_by='codex-cli')
@@ -1798,6 +1809,8 @@ class TestWhoRanThePublish:
 
     def test_the_producer_string_fits_the_column(self, monkeypatch):
         #The server stores 100 characters.
+        monkeypatch.setenv('NUMBERDB_ENGINE', 'codex-cli')
+        monkeypatch.setenv('NUMBERDB_MODEL', 'gpt-5.2')
         monkeypatch.setenv('NUMBERDB_ASSISTED_BY', 'x' * 200)
         server = Server()
         self.Probe().publish(client=server.client())

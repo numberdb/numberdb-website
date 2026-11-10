@@ -399,6 +399,10 @@ conditional GET. These endpoints also support clients without the new helpers.
 
 ## Adding numbers
 
+Before publishing, configure an API key and an explicit AI or non-AI
+[provenance declaration](#who-ran-the-publish). Missing declarations are refused
+before computation; read-only searches, previews and verification need none.
+
 Write the program that computes them, and publish it. That is the whole of
 writing — `numberdb.Generator` is the only public name involved, and what you
 can do with a generator is what it offers:
@@ -553,22 +557,54 @@ value = numberdb.assume_accurate(
 ### Who ran the publish
 
 A revision records what produced it: the generator, the versions of the package
-and of Sage, and -- when a tool submitted the run -- which one.
+and of Sage, and whether AI assisted the write. **Every content write requires
+both an engine and a model declaration.** For AI-assisted work, set the actual
+engine and exact model used, for example:
 
-```
-$ export NUMBERDB_ASSISTED_BY=claude-opus-5      # or codex-cli, or ...
+```console
+$ export NUMBERDB_ENGINE=codex-cli
+$ export NUMBERDB_MODEL=gpt-5.2
 $ sage -python generate.py --publish
 ```
 
-which is stored as `Zeta (numberdb=0.1.2, python=3.12.5, sage=10.9), assisted
-by claude-opus-5` and shown in the table's history and blame views.
+Use your actual engine and model, not these example names unless they apply.
+Existing campaigns that set both variables need no additional header. For an
+explicitly **non-AI** upload instead:
+
+```console
+$ export NUMBERDB_ENGINE=none
+$ export NUMBERDB_MODEL=none
+$ unset NUMBERDB_ASSISTED_BY
+$ sage -python generate.py --publish
+```
+
+Neither an absent variable nor a placeholder such as `unknown`, `not recorded`
+or `n/a` means non-AI. A partial declaration, including only one `none`, is
+refused locally before sending anything. The package does not guess the engine
+from the model or detect either from model settings.
+
+`Client.submit` adds and validates these declarations for POST/PUT requests to
+`/api/tables`, `/api/table/<tid>`, `/api/table/<tid>/entries` and
+`/api/table/<tid>/file/<name>`, including full-document edits, publish preflights
+and attachments. You can also pass explicit `X-Engine` and `X-Model` headers
+to `Client.submit`: caller headers override environment values per header,
+case-insensitively. Other campaign provenance (`NUMBERDB_RUN_ID`, pipeline,
+stage, effort, session, campaign, batch and machine) is propagated too; caller
+producer text and client-channel headers are preserved. Reads, leases and
+offers do not require this content-write declaration.
+
+`NUMBERDB_ASSISTED_BY` optionally adds a human-readable tool label to the
+producer text; `publish(assisted_by=...)` overrides that label for one run.
+Neither supplies a missing engine or model. An assistance label in the
+environment, publish argument or producer text conflicts with `none`/`none`
+and is refused, even when the publish would only attach source files. Generator
+names and software versions remain recorded alongside the declaration.
 
 Read from the environment rather than written into the generator, and
 deliberately: a name hard-coded in a file keeps claiming that tool's work after
 somebody else edits and republishes it, so it would record who wrote the file
-rather than who submitted the run. `publish(assisted_by=...)` overrides it for
-a caller that knows better. Unset means a person ran it, which needs no
-ceremony.
+rather than who submitted the run. An unset assistance label makes no claim
+about whether AI was used: only the explicit engine/model declaration does.
 
 The author is the person whose key published it. Authorship is accountability
 and a model can neither answer for a wrong value nor agree to the licence, so
