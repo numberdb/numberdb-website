@@ -32,7 +32,7 @@ from utils.utils import is_pAdicField
 from .eval_client import ping as evaluator_is_available
 from sage.rings.all import PolynomialRing
 
-from urllib.parse import quote_plus, unquote_plus
+from urllib.parse import quote, quote_plus, unquote_plus
 
 from mpmath import pslq
 
@@ -534,19 +534,35 @@ def _review_bar(request, table):
 	}
 
 
-def _parameter_order(table):
-	"""The table's parameter names, in the order the entries nest.
-
-	Read from the document rather than stored, because it is the document that
-	decides: the identity of an entry is its parameter values in nesting order,
-	and the Parameters section is what names them.
-	"""
-	import yaml as _yaml
-	try:
-		tree = _yaml.load(table.data.full_yaml, Loader=_yaml.BaseLoader) or {}
-	except Exception:
-		return []
-	return list((tree.get('Parameters') or {}).keys())
+def _add_entry_permalinks(section, table_path, parameter_order, kind):
+	rows = section.get('number_list', [])
+	single_label = 'Link to this ' + kind
+	shared_label = 'Link to these ' + ('entries' if kind == 'entry' else kind + 's')
+	can_name = (len(set(parameter_order)) == len(parameter_order) and
+	            all(name and ',' not in name and '=' not in name for name in parameter_order))
+	first_rows = {}
+	for row in rows:
+		identity = row.get('params_id')
+		if not identity:
+			if len(rows) == 1 and not parameter_order:
+				row['permalink'] = table_path
+				row['permalink_label'] = single_label
+			continue
+		if identity in first_rows:
+			first_rows[identity]['permalink_label'] = shared_label
+			row['repeat_address'] = True
+			continue
+		first_rows[identity] = row
+		values = identity.split(',')
+		if can_name and len(parameter_order) == len(values):
+			key = ','.join('%s=%s' % pair for pair in zip(parameter_order, values))
+		elif '=' not in identity:
+			key = identity
+		else:
+			continue
+		row['permalink'] = table_path + '?entry=' + quote(key, safe=',:=')
+		row['permalink_label'] = single_label
+	section['has_permalinks'] = any(row.get('permalink') for row in rows)
 
 
 def _reference_href(ref):
@@ -596,8 +612,8 @@ def _entry_address(request, table, context):
 	percent-encoded slash inside a path segment is rewritten or rejected by a
 	good deal of software between here and the reader.
 
-	The fragment stays, so the browser still scrolls. The query is what makes
-	the address resolvable.
+	A query-only link is enough to highlight the row on the server. Scrolling
+	to it on load requires JavaScript unless the URL includes a legacy fragment.
 	"""
 	requested = (request.GET.get('entry') or '').strip()
 	if not requested:
@@ -623,7 +639,7 @@ def _entry_address(request, table, context):
 				break
 			name, _, value = part.partition('=')
 			named[name.strip()] = value.strip()
-		order = _parameter_order(table)
+		order = context['number_section'].get('parameter_order', ())
 		if named is not None and order and set(named) <= set(order):
 			wanted = ','.join(named[name] for name in order if name in named)
 		elif named is not None:
@@ -1441,6 +1457,7 @@ def table_context(table, preview=False):
 		#html += '<div class="col-m-6">'
 				
 		current_job = 'parsing numbers'
+		kind = 'Polynomial' if '[' in (data_type or '') else 'Number'
 		if 'Numbers' in data and len(data['Numbers']) > 0:
 			numbers = data['Numbers']
 			#A polynomial is not a number. The `Data` branch below has said
@@ -1450,7 +1467,6 @@ def table_context(table, preview=False):
 			#polynomials numbers, and so has every other polynomial table.
 			#The test is the same one that branch uses: a type with a bracket
 			#in it, Z[] or Q[].
-			kind = 'Polynomial' if '[' in (data_type or '') else 'Number'
 			number_section = {
 				'title': pluralize(kind, table.number_count),
 				'param_groups': param_groups_display,
@@ -1472,13 +1488,11 @@ def table_context(table, preview=False):
 		elif 'Data' in data and len(data['Data']) > 0:
 			numbers = data['Data']
 			print('data_type:',data_type)
-			if data_type == None:
+			if data_type is None:
+				kind = 'Entry'
 				number_section_title = 'Data'
 			else:
-				if data_type.find('[') >= 0:
-					number_section_title = 'Polynomials'
-				else:
-					number_section_title = 'Numbers'				
+				number_section_title = kind + 's'
 			number_section = {
 				'title': number_section_title,
 				'param_groups': param_groups_display,
@@ -1487,6 +1501,13 @@ def table_context(table, preview=False):
 			}
 			number_list = number_table_as_list(numbers)
 			number_section['number_list'] = number_list
+
+		if not preview:
+			order = [name for group in param_groups for name in
+			         (group if isinstance(group, (list, tuple)) else [group])]
+			number_section['parameter_order'] = order
+			table_path = reverse('db:table', kwargs={'tid': table.tid})
+			_add_entry_permalinks(number_section, table_path, order, kind.lower())
 
 		#html += '</div>'
 		#html += '</div>'

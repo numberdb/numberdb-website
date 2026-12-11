@@ -1,5 +1,27 @@
 {% load static %}<style>
 .table-block-focused { background: #e5eecc; outline: 2px solid #b0be90; }
+.entry-link-cell { display: table-cell; width: 1.5rem; vertical-align: top; }
+.entry-permalink {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; min-height: 24px; color: #466079; border-radius: 3px;
+  vertical-align: top; user-select: none;
+}
+.entry-permalink:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.entry-link-status {
+  position: fixed; z-index: 1050; left: 50%; bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%); width: max-content; max-width: calc(100% - 2rem);
+  padding: 0.45rem 0.85rem; border-radius: 0.5rem; background: #26394b; color: white;
+  font-size: 0.9rem; line-height: 1.4; text-align: center; pointer-events: none;
+}
+.entry-link-status:empty { opacity: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .entry-permalink { opacity: 0; }
+  .table-block:hover .entry-permalink, .entry-permalink:focus-visible { opacity: 1; }
+}
+@media (any-pointer: coarse) {
+  .entry-permalink { min-width: 2rem; min-height: 2rem; }
+}
+@media print { .entry-link-cell, .entry-link-status { display: none; } }
 </style>
 
 {% if entry_found %}
@@ -184,10 +206,9 @@ function scrollTo(event, id) {
 
 {% include 'includes/table-header.html' %}
 
-
 <div class="table-number-section-outer-container">
 <div class="table-section-title">{{ number_section.title | safe }}</div>
-<div class="table-number-section-container">
+<div class="table-number-section-container"{% if number_section.has_permalinks %} data-entry-table="{% url 'db:table' table.tid %}"{% endif %}>
   {% if number_section.text %}
     <div class="table-text">{{ number_section.text | safe }}</div>
   {% elif number_section.number %}
@@ -200,8 +221,17 @@ function scrollTo(event, id) {
     </div>
     </div>
   {% elif number_section.number_list %}
+    {% if number_section.has_permalinks %}
+      <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+        <symbol id="numberdb-entry-link-icon" viewBox="0 0 24 24">
+          <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+        </symbol>
+      </svg>
+    {% endif %}
     <div class="table-table">
       <div class="table-block">
+        {% if number_section.has_permalinks %}<div class="entry-link-cell"></div>{% endif %}
         {% for group in number_section.param_groups %}
           <div class="table-param-group-header">
             {{ group | safe }} 
@@ -219,8 +249,15 @@ function scrollTo(event, id) {
         scroll to it, and a link the server can resolve, so a citation can be
         checked rather than failing silently.
         {% endcomment %}
-        <div {% if n.params_id %}id="{{ n.params_id }}"{% endif %}
+        <div {% if n.repeat_address %}data-entry-continuation="{{ n.params_id }}"{% elif n.params_id %}id="{{ n.params_id }}"{% endif %}
              class="table-block{% if entry_found and n.params_id == entry %} table-block-focused{% endif %}">
+          {% if number_section.has_permalinks %}
+            <div class="entry-link-cell">{% if n.permalink %}
+              <a class="entry-permalink" href="{{ n.permalink }}" rel="nofollow"
+                 title="{{ n.permalink_label }}"
+                 aria-label="{{ n.permalink_label }}{% if n.params_id %}: {{ n.params_id }}{% endif %}"><svg width="16" height="16" aria-hidden="true" focusable="false"><use href="#numberdb-entry-link-icon"/></svg></a>
+            {% endif %}</div>
+          {% endif %}
           {% for p in n.params_display %}
             <div class="table-param-group">
               {{ p | safe }}
@@ -252,6 +289,13 @@ function scrollTo(event, id) {
   {% endif %}
 </div>
 </div>
+
+{% if number_section.has_permalinks %}
+  {% if not entry or entry_found %}
+    <div id="entry-link-status" class="entry-link-status" role="status" aria-atomic="true"></div>
+    <script defer src="{% static 'js/entry-permalinks.js' %}"></script>
+  {% endif %}
+{% endif %}
 
 {% for section in sections %}
   <div class="table-section-title">{{ section.title | safe }}</div>

@@ -153,6 +153,21 @@ Canonical on the `T`-number, which is permanent, rather than the slug, which is
 not. An entry that no longer exists now says so and still shows the table,
 rather than leaving the reader to wonder whether they misread the citation.
 
+To copy an entry address, hover over its row or focus the chain-link icon
+with the keyboard, then use the browser's **Copy Link** command. On a touch
+screen the icon stays visible and supports long-press. An ordinary click
+highlights the entry and updates the address without reloading the table. A
+brief message confirms the address change; clicking does not copy the link.
+Back and Forward restore the selection. A copied link or a link opened in a
+new tab still resolves on the server. Without JavaScript, the icon is a normal
+link: it loads the table with the matching rows highlighted. The query-only URL
+does not automatically scroll to the row or show an address-change message.
+The number itself remains selectable.
+For example, `/T1084?entry=process=bridge,n=10` identifies
+the row by its stored parameter keys, even if the displayed labels change.
+A parameterless single constant links to its table. Values sharing one parameter
+tuple share one link; an unparameterized list does not have individual links.
+
 ## Why the identity has to carry the parameter names
 
 An entry's identity is its parameter values joined by commas, in the order they
