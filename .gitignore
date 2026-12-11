@@ -76,6 +76,10 @@ instance/
 
 # Sphinx documentation
 docs/_build/
+/docs/funding-private/
+/docs/corpus-planning-private/
+/docs/project-overview-private/
+/scripts/traffic-private/
 
 # PyBuilder
 .pybuilder/
@@ -177,12 +181,11 @@ agents/lessons/*
 #a build machine. A campaign agent found that and wrote it down, in the file
 #it could not commit.
 #
-#One file per run rather than one file for all runs: two campaigns appending
-#to PROPOSALS.md in two worktrees conflict on every merge, and a path no other
-#run writes to cannot.
 !agents/lessons/PROPOSALS.md
 !agents/lessons/proposals/
 !agents/lessons/proposals/**
+# Archive dated run reports with the campaign, not in repository history.
+/agents/lessons/proposals/[0-9]*.md
 #`table-ideas` holds both: the prompt and the screening code are code, the
 #batches it produced and the record of what to skip are data.
 agents/table-ideas/BATCH-*.md
@@ -203,6 +206,7 @@ agents/table-ideas/SKIPPED.md
 #only in these commits, and that is worth more than the three megabytes
 #removing it would reclaim.
 generators/
+/audit-results/
 
 #A stop flag is a fact about one machine right now, not about the project. It
 #was committed once by a `git add -A` that swept up a flag somebody had left
