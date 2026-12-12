@@ -448,9 +448,6 @@ echo "=== $stage run $started, engine $engine" | tee "$log"
 #
 # Off around the call only, and PIPESTATUS[0] is read immediately after,
 # so it is the agent's status and not tee's.
-# The session is chosen here rather than read out of the transcript
-# afterwards, because the transcripts are not kept and the ledger is: a run
-# from last week is still resumable after its log is gone.
 # Claude is told which session to be. Codex mints its own thread id and
 # announces it in the first event it prints, so for codex this stays empty
 # until the run has started and is read back out of the log afterwards.
@@ -806,21 +803,10 @@ python3 agents/ledger.py "$log" "$started" "$stage" "$engine" \
 #excluded: `git status --porcelain -- agents/runs/COSTS.tsv` reports nothing
 #for an ignored file, so the guard never passed and nobody noticed.
 #
-#It stays uncommitted on purpose. A ledger is a log, and this one already
-#reaches two places that outlive the tree: the site's database, through
-#`sync-costs.sh` below, and the run archive beside the transcript. A third
-#copy in git would only be a third copy that two campaigns in two worktrees
-#would conflict over.
-
 #And into the database, so the overview shows what this run cost without
 #anybody remembering a command. Never fatal: a ledger that did not reach the
 #site is worth a warning, not a failed run.
 agents/sync-costs.sh || true
-
-#And the transcript itself somewhere that is not this disk. Never fatal, for
-#the same reason the ledger sync is not: a run that produced a table and
-#failed to file its paperwork has still produced a table.
-agents/archive-run.sh "$log" || true
 
 #And what this run committed, to the remote.
 #
@@ -832,7 +818,7 @@ agents/archive-run.sh "$log" || true
 #hundred-table campaign of 2026-09-19 stopped twice. So the run that made the
 #commits is the run that pushes them.
 #
-#Best effort, like the two above: a run that has done its work and written
+#Best effort: a run that has done its work and written
 #its ledger line must not be failed by a network error. The next run's
 #preflight says so plainly enough.
 if [ "${NUMBERDB_PUSH:-1}" = "1" ] \

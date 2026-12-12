@@ -1,26 +1,4 @@
 #!/usr/bin/env bash
-# Keep the agent runs' residue, and let the transcripts go.
-#
-#     scripts/agent-log.sh                    # sync the residue, prune old logs
-#     scripts/agent-log.sh --dry-run          # say what it would do
-#     KEEP_DAYS=30 scripts/agent-log.sh       # keep transcripts longer
-#
-# The runs produce two very different things. The transcripts are 82 MB and
-# their value is extracted within hours -- triage reads one to decide what to
-# do, the critique and the repair read the table rather than the log -- so
-# they are pruned rather than kept. The residue is 668 KB and is the audit
-# trail: what each run cost and which model answered, what triage decided,
-# what the critiques found, which proposals not to attempt again.
-#
-# None of it is published. The source of truth is the tables themselves;
-# reproducibility is the generate.py files, which are public; and a lesson is
-# meant to end up distilled into a prompt or the skill, not kept raw. What is
-# left here is worth surviving a disk, and nothing more.
-#
-# It goes to a private repository rather than into `scripts/backup.sh`,
-# because that pulls the database *to this laptop* -- so putting the agent
-# data beside it would leave one disk holding both copies, which is not a
-# backup.
 
 set -euo pipefail
 
@@ -29,7 +7,6 @@ cd "$here"
 
 REPO="${NUMBERDB_AGENT_LOG_REPO:-git@github.com:numberdb/numberdb-agent-log.git}"
 CHECKOUT="${NUMBERDB_AGENT_LOG:-$HOME/numberdb-agent-log}"
-KEEP_DAYS="${KEEP_DAYS:-14}"
 DRY=""
 [ "${1:-}" = "--dry-run" ] && DRY=1
 
@@ -89,11 +66,5 @@ if [ -z "$DRY" ]; then
 	)
 fi
 
-say "pruning transcripts older than $KEEP_DAYS days"
-if [ -n "$DRY" ]; then
-	find agents/runs -maxdepth 1 -name '*.log' -mtime "+$KEEP_DAYS" -print | sed 's/^/  would remove /'
-else
-	removed=$(find agents/runs -maxdepth 1 -name '*.log' -mtime "+$KEEP_DAYS" -print -delete | wc -l)
-	echo "  removed $removed"
-fi
+say "preserving all transcripts; private research backups are managed separately"
 echo "  $(du -sh agents/runs 2>/dev/null | cut -f1) left in agents/runs"

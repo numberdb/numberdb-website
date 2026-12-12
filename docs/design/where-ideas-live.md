@@ -2,8 +2,8 @@
 
 Status: accepted 2026-09-13, and built the same day: `agents/queue.py`,
 `agents/propose-batch.sh`, the queue-driven `agents/campaign.sh`, and the
-audit's duplicate-by-digits check. The 23 batches that existed were archived
-to `numberdb-runs/ideas/` and the 8 families with unbuilt tables in them are
+audit's duplicate-by-digits check. The original 23 batches were archived at
+the time, and the 8 families with unbuilt tables in them are
 numberdb-data #138 to #146.
 
 Ideation and building are already two stages (`two-stage-tables.md`). What was
@@ -25,8 +25,7 @@ Measured on 2026-09-13, from the run ledger and the two machines' disks:
 * **None of them was in version control.** `.gitignore:188` excludes
   `BATCH-*.md` as data, correctly -- but nothing else carried them, so each
   batch existed on exactly one disk, one of them an EC2 instance that can be
-  terminated. (Fixed first, before this note: `agents/archive-run.sh <file>
-  ideas` puts a batch in `numberdb-runs/ideas/`, and all 23 are there.)
+  terminated.
 * **Only the newest batch is ever read.** `batch_file()` in
   `agents/campaign.sh` is `ls -t agents/table-ideas/BATCH-*.md | head -1`, so a
   campaign that ends mid-batch leaves the rest reachable, and a campaign that
@@ -91,9 +90,9 @@ So the queue has two levels:
   the conventions the tables share, the tag they need, a checklist of the
   tables, and which `table wanted` issues it draws on. About eight issues, not
   forty, so the tracker stays readable beside the human requests.
-* **The full screening report** stays in `numberdb-runs/ideas/`, where the
-  batch files now are, linked from the issue. Long machine prose belongs where
-  machine prose lives; the issue is an index and a place to argue.
+* **The full screening report** stays in the worker's batch file. The issue
+  is a worklist, not a backup. Verify a private copy of the batch and stage
+  logs before retiring the worker; do not publish raw transcripts.
 
 Overlap is by reference and is many-to-many: a family says which wanted-issues
 it draws on, each table says which it answers, and a `table wanted` closes when
@@ -173,7 +172,7 @@ together in one loop, every build machine occasionally stops to pay for
 screening, and a failed screening kills a campaign.
 
 * **The ideas job** tops the queue up when fewer than eight proposals are open,
-  and writes a family issue plus the archived report.
+  and writes a local screening report and a family issue.
 * **The build job** takes the highest-ranked unbuilt table of the family it is
   already in, else of the newest family with work left, re-screens it cheaply,
   claims it by creating the draft, builds, and ticks the box.

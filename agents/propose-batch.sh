@@ -12,11 +12,9 @@
 # idling at $8.30 a time -- and a screening run that failed took a campaign
 # with it.
 #
-# What it leaves behind, in three places that each have a reason:
+# What it leaves behind:
 #
 #   * the batch file, on this disk, gitignored, because it is data
-#   * a copy in `numberdb-runs/ideas/`, because this disk is not a backup and
-#     one of these machines is an instance that can be terminated
 #   * an issue in numberdb-data, labelled `proposal`, because that is the
 #     queue every machine can read and the tracker the screening itself
 #     searches when it asks what has already been asked for
@@ -67,9 +65,6 @@ if [ -z "$after" ] || [ "$after" = "$before" ]; then
 	exit 4
 fi
 
-# Never fatal: a batch that reached neither shelf is still on this disk, and
-# saying where it is beats losing the run over a network fault.
-agents/archive-run.sh "$after" ideas || true
 python3 agents/queue.py post "$after" || {
 	say "no issue for $after; run: python3 agents/queue.py post $after"
 	exit 4

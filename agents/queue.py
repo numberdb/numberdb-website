@@ -177,10 +177,8 @@ def _short(subject, limit=90):
 def issue_body(batch, done=()):
 	"""The issue a family becomes.
 
-	An index and a place to argue, not the report: the screening report itself
-	is 32 KB of machine prose on average and lives in `numberdb-runs/ideas/`,
-	where machine prose belongs. What is copied here is the part a build needs
-	in front of it -- the conventions the tables share -- and the list.
+	The worker keeps the source batch. The issue carries the build checklist
+	and shared conventions; posting it does not back up the worker.
 	"""
 	done = {title: tid for title, tid in done}
 	lines = ['Screened by the ideation stage on %s.' % batch['screened'], '']
@@ -203,9 +201,7 @@ def issue_body(batch, done=()):
 		lines.append('')
 		lines.append(batch['conventions'])
 		lines.append('')
-	lines.append('The full screening report, with what was checked and what '
-	             'was looked at and not proposed, is `ideas/%s.md.gz` in '
-	             '`numberdb/numberdb-runs`.' % batch['batch'])
+	lines.append('Worker-local screening report: `%s.md`.' % batch['batch'])
 	lines.append('')
 	lines.append('A proposal is a claim about the corpus on the day it was '
 	             'screened, so a build re-checks the cheap half before '

@@ -301,9 +301,8 @@ costs the next person the time to reject five of them.
 
 ## What becomes of what you write
 
-The file you write is not the record. After the run, the job archives it to
-`numberdb-runs/ideas/` and opens one issue in numberdb-data, labelled
-`proposal`: the family, with your ranking as a checklist of its tables and the
+The full batch file stays on the worker. The job opens one issue in numberdb-data,
+labelled `proposal`: the family, with your ranking as a checklist of its tables and the
 conventions section copied in. Builds work from that issue, and a table is
 ticked off it when it exists.
 
@@ -315,8 +314,7 @@ grid, the normalisation, the parameter order, the tag -- belongs under
 `## Conventions shared by the tables`, because that heading is the part copied
 into the issue.
 
-Do not open the issue yourself. The job does it, so that the issue and the
-archived report always say the same thing.
+Do not open the issue yourself. The job derives it from your batch file.
 
 ## What you must not do
 

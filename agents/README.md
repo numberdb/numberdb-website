@@ -149,9 +149,9 @@ is not going away. And three of those five runs found a defect in the tooling
 rather than producing a table -- the first could not reach the network at all.
 That rate should fall, but a run that finds something is not a wasted run.
 
-The transcripts are about a megabyte each and are gitignored; the ledger is
-not. Sessions accumulate elsewhere too: this machine's `~/.codex` holds 5.7 GB
-and `~/.claude/projects` 172 MB, neither of them written by this pipeline.
+The transcripts and ledger under `agents/runs/` are gitignored. Keep them in
+private backups, along with the native sessions. This machine's `~/.codex`
+holds 5.7 GB and `~/.claude/projects` 172 MB, neither written by the pipeline.
 
 ## Who an edit is by
 

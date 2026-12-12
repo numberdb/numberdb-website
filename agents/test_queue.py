@@ -116,6 +116,11 @@ class WhatAnIssueSays(unittest.TestCase):
 		self.family = q.parse_family({'number': 42, 'title': 'Family: x',
 		                              'body': self.body})
 
+	def test_issue_identifies_the_local_screening_report(self):
+		self.assertIn('Worker-local screening report: `%s.md`' % self.batch['batch'], self.body)
+		self.assertNotIn('.md.gz', self.body)
+		self.assertNotIn('numberdb-runs', self.body)
+
 	def test_an_issue_reads_back_as_the_family_it_was(self):
 		self.assertEqual(self.family['batch'], 'BATCH-2026-09-12T1857')
 		self.assertEqual(self.family['screened'], '2026-09-12')
