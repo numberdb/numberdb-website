@@ -19,7 +19,19 @@ are run.
 import os
 import tempfile
 
+import pytest
+
 os.environ.pop('NUMBERDB_API_KEY', None)
 #`_from_user_config` reads $XDG_CONFIG_HOME/numberdb/env, falling back to
 #~/.config. Pointing it at an empty directory covers both.
 os.environ['XDG_CONFIG_HOME'] = tempfile.mkdtemp(prefix='numberdb-tests-')
+
+
+@pytest.fixture(autouse=True)
+def isolated_provenance_environment(monkeypatch):
+    """A developer's campaign must not supply a test's provenance declaration."""
+    from numberdb._write import PROVENANCE
+
+    for variable, _header in PROVENANCE:
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.delenv('NUMBERDB_ASSISTED_BY', raising=False)

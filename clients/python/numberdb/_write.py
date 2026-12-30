@@ -18,6 +18,8 @@ module -- which is why a generator can no longer delete them by accident.
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
+import re
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Union
 
 #Nothing here is public. A program's one way in is `numberdb.publish`, and
@@ -166,18 +168,7 @@ def _interval_text(interval, digits, form='decimal'):
 
     lower, upper = interval.lower, interval.upper
     if lower == upper:
-        #An interval that landed on a point is still an interval, and says so.
-        #Writing the bare rational would put a declaration on the page that
-        #nobody made: the generator computed a range and it came out narrow.
-        #Both assert the same number, and only one of them is a rational --
-        #which is the difference between "I know this is 3/2" and "interval
-        #arithmetic pinned this to 3/2".
-        #
-        #In interval form even when the table is written as balls: `3/2 +/- 0`
-        #is not something the search parser reads, and a value it cannot read
-        #is a value nobody can find by its digits.
-        point = to_text(Fraction(lower))
-        return '[%s, %s]' % (point, point)
+        return to_text(Fraction(lower))
 
     if form == 'ball':
         return _ball_text(Fraction(lower), Fraction(upper), digits)
@@ -417,19 +408,24 @@ def _complex_text(real, imag):
 #: interval and `[0.0000 +/- 0]` a ball of no radius around it; both mean the
 #: number is real, and so does a plain `0`.
 def _is_written_zero(text):
+    """Recognize exact zero, never a decimal with implied uncertainty."""
+    from fractions import Fraction
+
     stripped = str(text).strip()
-    if stripped in ('0', '-0', '[0, 0]', '[-0, 0]', '[0, -0]'):
-        return True
-    #`[0.000... +/- 0]` and `0.000...`: zero however many places it is given
-    #to, and no uncertainty.
-    body = stripped.strip('[]')
-    if '+/-' in body:
-        centre, _, radius = body.partition('+/-')
-        return _is_written_zero(centre) and _is_written_zero(radius)
+    bracketed = stripped.startswith('[') and stripped.endswith(']')
+    body = stripped[1:-1] if bracketed else stripped
     try:
-        return float(body) == 0.0 and 'e' not in body.lower()
-    except ValueError:
+        if '+/-' in body:
+            centre, radius = body.split('+/-')
+            return Fraction(centre.strip()) == 0 and Fraction(radius.strip()) == 0
+        if bracketed and ',' in body:
+            lower, upper = body.split(',')
+            return Fraction(lower.strip()) == 0 and Fraction(upper.strip()) == 0
+        if not bracketed and re.fullmatch(r'[+-]?\d+(?:/\d+)?', body):
+            return Fraction(body) == 0
+    except (ValueError, ZeroDivisionError):
         return False
+    return False
 
 
 def _truncate(text, digits):
@@ -569,7 +565,7 @@ def provenance_headers():
     for variable, header in PROVENANCE:
         value = (os.environ.get(variable) or '').strip()
         if value:
-            found[header] = value[:80]
+            found[header] = value if header in ('X-Engine', 'X-Model') else value[:80]
     return found
 
 
@@ -599,17 +595,9 @@ def submit_entries(tid: str, entries: Union[Entries, Sequence[Mapping[str, Any]]
     from . import _default_client
 
     client = client or _default_client
-    #Says which channel this is, so the revision can record whether an edit
-    #came through the package, the API directly, or the site. `produced_by`
-    #answers a different question -- what made the values.
-    #
-    #Imported here rather than at module scope: `numberdb/__init__` imports
-    #this module, so naming the package at the top is a circular import.
-    from numberdb import __version__
-
-    headers = {'X-Produced-By': produced_by or 'numberdb-python',
-               'X-Numberdb-Client': 'numberdb-python/%s' % (__version__,)}
-    headers.update(provenance_headers())
+    headers = {}
+    if produced_by:
+        headers['X-Produced-By'] = produced_by
     if message:
         headers['X-Edit-Message'] = message
     if upsert:
@@ -627,7 +615,8 @@ def submit_entries(tid: str, entries: Union[Entries, Sequence[Mapping[str, Any]]
                          _as_yaml(records), headers)
 
 
-def check_writable(tid: str, client: Any = None) -> Dict[str, Any]:
+def check_writable(tid: str, client: Any = None,
+                   assisted_by: str = '') -> Dict[str, Any]:
     """Find out now whether this table can be written to.
 
     A generator may run for hours. Discovering at the end that no key was set,
@@ -643,14 +632,20 @@ def check_writable(tid: str, client: Any = None) -> Dict[str, Any]:
 
     Returns what the server said. Raises the same exceptions a real write
     would: `UnauthorizedError` without a usable key, `NumberDBError` for an unknown
-    table.
+    table or a missing or conflicting AI provenance declaration. ``assisted_by``
+    carries the publish's explicit assistance claim into this preflight.
     """
+    producer = ''
+    if assisted_by.strip():
+        producer = 'numberdb-python, assisted by %s' % (assisted_by.strip(),)
     return submit_entries(tid, [], upsert=True, client=client,
+                          produced_by=producer,
                           message='checking that this table can be written to')
 
 
 def attach(tid: str, name: str, content: Any, run: str = '',
-           message: str = '', rigour: str = '', client: Any = None) -> Dict[str, Any]:
+           message: str = '', rigour: str = '', client: Any = None,
+           produced_by: str = '') -> Dict[str, Any]:
     """Put a file on a table, in the same revision as the run's entries.
 
     The code that produced a set of numbers belongs with them. Until now a
@@ -664,7 +659,9 @@ def attach(tid: str, name: str, content: Any, run: str = '',
     from . import _default_client
 
     client = client or _default_client
-    headers = provenance_headers()
+    headers = {}
+    if produced_by:
+        headers['X-Produced-By'] = produced_by
     if run:
         headers['X-Run-Id'] = run
     if message:

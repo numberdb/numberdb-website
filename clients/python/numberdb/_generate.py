@@ -292,6 +292,42 @@ class Generator:
     def _entry(self, params, digits) -> Dict[str, Any]:
         return _as_entry(self.value(params, digits))
 
+    def derived_results(self, document: Mapping[str, Any], *,
+                        digits: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Evaluate the document's declared recipes against its stored primary rows.
+
+        This pass neither fetches nor edits a table. It returns JSON-safe
+        occurrences, not primary entries. Working digits control enclosure
+        rounding; they cannot add precision to a stored input.
+        """
+        from ._derived import materialize
+
+        return materialize(self, document, self.digits if digits is None else digits)
+
+    def derived_results_jsonl(self, document: Mapping[str, Any], *,
+                              digits: Optional[int] = None) -> bytes:
+        """Generate the revision attachment `derived-values.jsonl` as UTF-8.
+
+        The declaration stays in YAML; no result section or file is written.
+        Each record has its own recipe-and-primary-input pin.
+        """
+        from ._derived import canonical
+
+        return b''.join(canonical(record) + b'\n'
+                        for record in self.derived_results(document, digits=digits))
+
+    def custom_derived_values(self, recipe: str, declaration: Mapping[str, Any],
+                              rows: List[Dict[str, Any]], *, digits: int
+                              ) -> Iterator[Mapping[str, Any]]:
+        """Override for a table-local recipe without a library `using` or axes.
+
+        Yield {key, parents, value} and optionally multiplicity. Parents map
+        role names to exact primary parameter dictionaries; value carries
+        type, string encoding and rigour. Rows and declaration are detached
+        copies. No expressions or code from the document are executed.
+        """
+        raise ValueError('recipe %r needs an explicit custom_derived_values evaluator' % recipe)
+
     #-- what you call ---------------------------------------------------
 
     def publish(self, only: Any = None, message: str = '',
@@ -364,6 +400,11 @@ class Generator:
 
         Anything else is passed to ``enumerate``, so a bound is given here:
         ``generator.publish(limit=2000)``.
+
+        Set ``NUMBERDB_ENGINE`` and ``NUMBERDB_MODEL`` to the actual AI engine
+        and model, or set both to ``none`` for an explicitly non-AI upload.
+        ``assisted_by`` overrides the optional ``NUMBERDB_ASSISTED_BY`` label;
+        neither replaces that declaration or can accompany ``none``.
         """
         return _publish(self, only=only, message=message, overwrite=overwrite,
                         correcting=correcting, lowering=lowering,
@@ -626,9 +667,9 @@ def _verify(generator, sample=10, digits=None, client=None,
             report.params[identity] = dict(params)
             continue
 
-        wanted = _digits_for(generator, params, digits)
-        recomputed = to_text(generator._entry(params, wanted)['number'],
-                             wanted, generator.format)
+        precision = _digits_for(generator, params, digits)
+        recomputed = to_text(generator._entry(params, precision)['number'],
+                             precision, generator.format)
         verdict = _compare.compare(stored[identity], recomputed)
         if verdict == _compare.CONTRADICTS:
             report.differing.append((identity, stored[identity], recomputed))
@@ -658,6 +699,7 @@ def _publish(generator, only=None, message='', overwrite=True,
     from ._cache import RunCache
 
     table = _table_of(generator)
+    assisted_by = _assisted_by(assisted_by)
     if removing and only is not None:
         raise ValueError(
             'removing= deletes what this run did not produce, and a run given '
@@ -674,7 +716,7 @@ def _publish(generator, only=None, message='', overwrite=True,
     if not preview:
         from ._write import check_writable
 
-        check_writable(table, client=client)
+        check_writable(table, client=client, assisted_by=assisted_by)
 
     stored = _current_entries(table, client)
     outcome = PublishOutcome(table, run='' if preview else _run_name(generator))
@@ -688,7 +730,7 @@ def _publish(generator, only=None, message='', overwrite=True,
 
     produced = Entries(*generator.parameters) if removing else None
     sender = _Sender(table, outcome, message, generator, client, preview,
-                     assisted_by=_assisted_by(assisted_by))
+                     assisted_by=assisted_by)
 
     skip = (lambda identity: identity in stored) if not overwrite else None
     seen = set()
@@ -761,7 +803,7 @@ def _publish(generator, only=None, message='', overwrite=True,
 
     if not preview:
         outcome.files = _attach(generator, table, outcome.run, client, files,
-                                message=message)
+                                message=message, assisted_by=assisted_by)
         outcome.applied = True
     return outcome
 
@@ -990,9 +1032,6 @@ def _short(text, width=40):
 #: somebody else edits and republishes it, so a hard-coded name records who
 #: wrote the file rather than who submitted the run, and quietly attributes one
 #: tool's work to another. Provenance belongs to the act, not to the file.
-#:
-#: Unset means a person ran it. That is the honest default and needs no
-#: ceremony.
 ASSISTED_BY = 'NUMBERDB_ASSISTED_BY'
 
 
@@ -1342,7 +1381,8 @@ def _digest(files: Mapping[str, str]) -> str:
     return digest.hexdigest()
 
 
-def _attach(generator, table, run, client, files, message='') -> List[str]:
+def _attach(generator, table, run, client, files, message='',
+            assisted_by='') -> List[str]:
     """Store the files that produced these numbers, in the same revision.
 
     Carries the run's own message. Everything a run does lands in one revision,
@@ -1363,6 +1403,7 @@ def _attach(generator, table, run, client, files, message='') -> List[str]:
         try:
             attach(table, name, files[name], run=run, client=client,
                    rigour=getattr(generator, 'rigour', ''),
+                   produced_by=_producer(generator, assisted_by),
                    message=message or 'a file that produced these entries')
             stored.append(name)
         except Exception as problem:

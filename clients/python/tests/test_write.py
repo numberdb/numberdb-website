@@ -31,6 +31,13 @@ PREFLIGHT = 'checking that this table can be written to'
 
 
 @pytest.fixture(autouse=True)
+def explicit_non_ai_publish(monkeypatch, isolated_provenance_environment):
+    """These deterministic fixture computations declare no AI assistance."""
+    monkeypatch.setenv('NUMBERDB_ENGINE', 'none')
+    monkeypatch.setenv('NUMBERDB_MODEL', 'none')
+
+
+@pytest.fixture(autouse=True)
 def cache_in_a_temporary_place(tmp_path, monkeypatch):
     """Never the developer's real cache.
 
@@ -1784,6 +1791,8 @@ class TestWhoRanThePublish:
         assert 'assisted by' not in self._produced_by(server)
 
     def test_the_environment_names_the_tool(self, monkeypatch):
+        monkeypatch.setenv('NUMBERDB_ENGINE', 'claude-code')
+        monkeypatch.setenv('NUMBERDB_MODEL', 'claude-opus-5')
         monkeypatch.setenv('NUMBERDB_ASSISTED_BY', 'claude-opus-5')
         server = Server()
         self.Probe().publish(client=server.client())
@@ -1791,6 +1800,8 @@ class TestWhoRanThePublish:
 
     def test_an_argument_overrides_the_environment(self, monkeypatch):
         #So a caller that knows better than its own environment can say so.
+        monkeypatch.setenv('NUMBERDB_ENGINE', 'codex-cli')
+        monkeypatch.setenv('NUMBERDB_MODEL', 'gpt-5.2')
         monkeypatch.setenv('NUMBERDB_ASSISTED_BY', 'stale-name')
         server = Server()
         self.Probe().publish(client=server.client(), assisted_by='codex-cli')
@@ -1798,6 +1809,8 @@ class TestWhoRanThePublish:
 
     def test_the_producer_string_fits_the_column(self, monkeypatch):
         #The server stores 100 characters.
+        monkeypatch.setenv('NUMBERDB_ENGINE', 'codex-cli')
+        monkeypatch.setenv('NUMBERDB_MODEL', 'gpt-5.2')
         monkeypatch.setenv('NUMBERDB_ASSISTED_BY', 'x' * 200)
         server = Server()
         self.Probe().publish(client=server.client())
@@ -1842,7 +1855,7 @@ class TestAComplexNumberIsAPairOfComponents:
         #it was already inconsistent with itself.
         from numberdb._write import _complex_text
 
-        for zero in ('0', '-0', '[0, 0]', '0.000', '[0.0000 +/- 0]'):
+        for zero in ('0', '-0', '[0, 0]', '[0.000,0.000]', '[0.0000 +/- 0]', '0/3'):
             assert _complex_text('4.3463', zero) == '4.3463', zero
 
     def test_an_imaginary_part_that_is_small_is_not_zero(self):
@@ -1856,6 +1869,32 @@ class TestAComplexNumberIsAPairOfComponents:
     def test_an_integer_component_stays_an_integer(self):
         value = numberdb.ComplexInterval(0, -1)
         assert to_text(value) == '0 + i * -1'
+
+    def test_decimal_underflow_does_not_erase_an_imaginary_part(self):
+        from numberdb._write import _complex_text
+
+        small = '0.' + '0' * 400 + '1'
+        assert _complex_text('2', small) == '2 + i * ' + small
+
+    def test_decimal_underflow_does_not_erase_uncertainty(self):
+        from numberdb._write import _complex_text
+
+        radius = '0.' + '0' * 400 + '1'
+        imaginary = '[0 +/- ' + radius + ']'
+        assert _complex_text('2', imaginary) == '2 + i * ' + imaginary
+
+    def test_scientific_notation_distinguishes_zero_from_a_small_value(self):
+        from numberdb._write import _complex_text
+
+        assert _complex_text('2', '0e-400') == '2 + i * 0e-400'
+        assert _complex_text('2', '1e-400') == '2 + i * 1e-400'
+
+    @pytest.mark.parametrize('imaginary', ['0.000', '0e-400', '[-0.001,0.001]',
+                                          '0 +/- 1e-100', '[0,1e-100]', '0.0(1)'])
+    def test_uncertain_zero_is_not_omitted(self, imaginary):
+        from numberdb._write import _complex_text
+
+        assert _complex_text('2', imaginary) == '2 + i * ' + imaginary
 
     def test_neither_half_exact_is_unchanged(self):
         part = self.sqrt3_over_2()
@@ -1911,15 +1950,11 @@ class TestAComplexNumberIsAPairOfComponents:
 
 
 class TestExactMeansTwoDifferentThings:
-    """"Known exactly" and "an exact type" are different questions.
+    """Singleton notation is exact; the input's provenance is a separate check.
 
-    A RealInterval whose endpoints agree pins the value to a point: the value
-    is known exactly, and `is_exact` says so. It is still not a rational, and
-    asking `is_exact` must not be read as permission to treat it as one.
-
-    The distinction has teeth only where the rational is not dyadic. 1/13
-    cannot be pinned by any binary interval, so an interval there stays a
-    decimal however hard it tries.
+    Equal exact endpoints and a rational have the same stored meaning and
+    spelling. Formatting must not change the input object or make a wrapped
+    fixed-precision computation pass the generator's rigour checks.
     """
 
     def test_a_zero_width_interval_is_known_exactly(self):
@@ -1934,24 +1969,33 @@ class TestExactMeansTwoDifferentThings:
         assert not isinstance(value.real, Fraction)
         assert isinstance(value.imag, Fraction)
 
-    def test_the_page_says_which_of_the_two_it_is(self):
-        #They assert the same number and are not the same claim, so they are
-        #not spelled the same. An interval that landed on a point is written
-        #as an interval; only a declared rational is written as one.
+    def test_equal_exact_bounds_have_the_same_spelling_as_a_rational(self):
         declared = numberdb.ComplexInterval(Fraction(3, 2), 0)
         computed = numberdb.ComplexInterval(
             numberdb.RealInterval(Fraction(3, 2), Fraction(3, 2)), 0)
-        assert to_text(declared) == '3/2 + i * 0'
-        assert to_text(computed) == '[3/2, 3/2] + i * 0'
+        assert to_text(declared) == '3/2'
+        assert to_text(computed) == '3/2'
 
-    def test_a_zero_width_interval_alone_is_written_as_one(self):
-        assert to_text(numberdb.RealInterval(2, 2)) == '[2, 2]'
-        assert to_text(Fraction(2)) == '2'
+    @pytest.mark.parametrize('form', ['decimal', 'ball'])
+    @pytest.mark.parametrize('point', [Fraction(0), Fraction(2), Fraction(-1, 2),
+                                      Fraction(1, 13), Fraction(10 ** 100, 7)])
+    def test_a_singleton_is_written_as_an_exact_reduced_rational(self, form, point):
+        interval = numberdb.RealInterval(point, point)
+        assert to_text(interval, digits=3, form=form) == str(point)
+        assert isinstance(interval, numberdb.RealInterval)
+
+    def test_formatting_a_point_does_not_satisfy_the_proven_guard(self):
+        from numberdb._generate import _carries_its_own_error
+
+        interval = numberdb.RealInterval(2, 2)
+        assert not _carries_its_own_error(interval)
+        assert to_text(interval) == '2'
+        assert not _carries_its_own_error(interval)
 
     def test_where_it_is_not_dyadic_only_the_declaration_can_say_it(self):
         #No binary interval pins 1/13, so an interval around it is a decimal.
         declared = numberdb.ComplexInterval(Fraction(1, 13), 0)
-        assert to_text(declared) == '1/13 + i * 0'
+        assert to_text(declared) == '1/13'
         near = numberdb.ComplexInterval(
             numberdb.RealInterval(Fraction(76923, 10 ** 6),
                                   Fraction(76924, 10 ** 6)), 0)

@@ -80,7 +80,8 @@ than one server or key in a process, use `numberdb.Client` directly.
 
 import json
 from fractions import Fraction
-from typing import Any, Dict, List, Optional, Union
+from operator import index as integer_index
+from typing import Any, Dict, Iterator, List, Optional, Union
 
 from ._convert import Scalar, SupportsParent, to_exact
 from ._limits import (MAX_BATCH, SIGNIFICANT_DIGITS, bound_interval,
@@ -102,7 +103,7 @@ __all__ = ['search', 'search_many', 'search_text',
            'search_real_interval', 'search_real_ball',
            'search_complex_interval', 'search_complex_ball',
            'search_p_adic', 'search_polynomial',
-           'table', 'tag', 'configure', 'Client',
+           'table', 'list_tables', 'table_metadata', 'related_tables', 'tag', 'configure', 'Client',
            'Result', 'Table', 'Tag', 'SearchResults',
            'RealInterval', 'ComplexInterval', 'PAdic', 'Polynomial', 'KINDS',
            'NumberDBError', 'TransportError', 'RateLimitError', 'UnauthorizedError',
@@ -310,11 +311,13 @@ class SearchResults(list):
     def __init__(self, results: List['Result'],
                  messages: List[str],
                  tables: Optional[List['Table']] = None,
-                 tags: Optional[List['Tag']] = None) -> None:
+                 tags: Optional[List['Tag']] = None,
+                 derived_results: Optional[List[Dict[str, Any]]] = None) -> None:
         super().__init__(results)
         self.messages = messages
         self.tables = tables if tables is not None else []
         self.tags = tags if tags is not None else []
+        self.derived_results = derived_results if derived_results is not None else []
 
     @property
     def unreadable(self) -> List['Result']:
@@ -323,7 +326,7 @@ class SearchResults(list):
 
     @property
     def total(self) -> int:
-        """Everything the term matched: numbers, tables and tags together.
+        """Everything returned: primary and derived values, tables and tags.
 
         ``len()`` counts the numbers alone, because this is a list of numbers
         and a list must not lie about its length. That makes the obvious
@@ -335,7 +338,7 @@ class SearchResults(list):
         Overriding ``__bool__`` instead would have made a sequence of length
         zero come out true, which no reader of Python expects.
         """
-        return len(self) + len(self.tables) + len(self.tags)
+        return len(self) + len(self.tables) + len(self.tags) + len(self.derived_results)
 
 
 def table(table_id: Union[int, str],
@@ -352,6 +355,103 @@ def table(table_id: Union[int, str],
     field.
     """
     return (client or _default_client).request('api/table', {'id': table_id})
+
+
+def list_tables(include_drafts: bool = False, page_size: int = 100,
+                client: Optional[Client] = None) -> Iterator[Dict[str, Any]]:
+    """Iterate over the complete lightweight catalogue, fetching pages lazily.
+
+    Each dict contains ``tid``, ``title``, ``url``, ``status``, ``updated_at``
+    and ``created_by``. Published tables also include tags and current/reviewed
+    revision identifiers. No entries or attachment contents are downloaded.
+    ``updated_at`` is the head revision's creation time; an ongoing run can
+    amend its contents and digest without changing that date.
+
+    ``include_drafts=True`` requires a valid API key, not write permission.
+    Other authors' drafts expose only the same basic listing as the website.
+    This walks a live catalogue, not an atomic snapshot: reuse it during
+    planning, but refresh before creating a draft. Compare definitions rather
+    than treating a matching title or value as proof of duplication.
+    """
+    if isinstance(page_size, bool):
+        raise ValueError('page_size must be an integer from 1 to 500.')
+    try:
+        page_size = integer_index(page_size)
+    except TypeError:
+        raise ValueError('page_size must be an integer from 1 to 500.') from None
+    if not 1 <= page_size <= 500:
+        raise ValueError('page_size must be an integer from 1 to 500.')
+    used = client or _default_client
+    after: Optional[int] = None
+    while True:
+        payload = used.request('api/tables', {
+            'include_drafts': '1' if include_drafts else '0',
+            'limit': page_size, 'after': after,
+        })
+        records = payload.get('tables')
+        if not isinstance(records, list) or 'next_after' not in payload:
+            raise NumberDBError('Invalid catalogue response: missing tables or cursor.')
+        following = payload['next_after']
+        if following is not None and (
+                not records or type(following) is not int or following < 0
+                or (after is not None and following <= after)):
+            raise NumberDBError('Invalid catalogue response: cursor did not advance.')
+        for record in records:
+            if not isinstance(record, dict):
+                raise NumberDBError('Invalid catalogue response: table is not a record.')
+            yield record
+        if following is None:
+            return
+        after = following
+
+
+def table_metadata(table_id: Union[int, str],
+                   client: Optional[Client] = None) -> Dict[str, Any]:
+    """Read a table's definitions and conventions without its entries or files.
+
+    Accepts a numeric ID or T-number, e.g. 12, 'T12' or 't12'. The response
+    contains a catalogue record and a ``metadata`` mapping of supported prose
+    sections. Draft contents require the author's or a board member's key.
+
+    For discovery only: this is not a complete table document and mapping
+    order is not preserved. Fetch ``table(table_id)`` before preparing an edit;
+    never submit this partial response as a replacement for the stored table.
+    """
+    identifier = str(table_id)
+    if identifier.startswith(('T', 't')):
+        identifier = identifier[1:]
+    if (not identifier.isascii() or not identifier.isdecimal()
+            or len(identifier) > 10 or not 0 <= int(identifier) <= 2147483647):
+        raise ValueError('table_id must be a nonnegative numeric ID or T-number.')
+    return (client or _default_client).request(
+        'api/table/T%d/metadata' % int(identifier), {})
+
+
+def related_tables(table_id: Union[int, str], limit: int = 6,
+                   client: Optional[Client] = None) -> Dict[str, Any]:
+    """Metadata-based suggestions, not assertions of equivalence.
+
+    Returns the index status and recommendations for a published T-number.
+    Each recommendation has a tid, title and url; ranking evidence is internal.
+    Empty results may mean that its metadata has changed since the last rebuild.
+    No numerical entries or user browsing histories are used for ranking.
+    """
+    identifier = str(table_id)
+    if identifier.startswith(('T', 't')):
+        identifier = identifier[1:]
+    if (not identifier.isascii() or not identifier.isdecimal()
+            or len(identifier) > 10 or not 0 <= int(identifier) <= 2147483647):
+        raise ValueError('table_id must be a nonnegative numeric ID or T-number.')
+    if isinstance(limit, bool):
+        raise ValueError('limit must be an integer from 1 to 12.')
+    try:
+        limit = integer_index(limit)
+    except TypeError:
+        raise ValueError('limit must be an integer from 1 to 12.') from None
+    if not 1 <= limit <= 12:
+        raise ValueError('limit must be an integer from 1 to 12.')
+    return (client or _default_client).request(
+        'api/table/T%d/related' % int(identifier), {'limit': limit})
 
 
 def tag(name: str, client: Optional[Client] = None) -> Dict[str, Any]:
@@ -372,7 +472,7 @@ def _lookup(parameters: Dict[str, Any],
     tables = [Table(record) for record in (payload.get('tables') or [])]
     tags = [Tag(record) for record in (payload.get('tags') or [])]
     return SearchResults([Result(record, used.as_sage)
-                          for record in records], messages, tables, tags)
+                          for record in records], messages, tables, tags, payload.get('derived_results'))
 
 
 def _by_number(record: Dict[str, Any],
@@ -410,7 +510,16 @@ def _refine(results: 'SearchResults', low, high) -> 'SearchResults':
                 kept.append(result)
         except UnsupportedNumberError:
             kept.append(result)
-    return SearchResults(kept, results.messages)
+    from ._derived_numeric import parse
+    derived = []
+    for hit in results.derived_results:
+        kind = hit.get('value_type')
+        if kind in ('Z', 'Q', 'R'):
+            (lower, upper), = parse(kind, hit['encoding'])
+            if upper < low or lower > high:
+                continue
+        derived.append(hit)
+    return SearchResults(kept, results.messages, derived_results=derived)
 
 
 def _as_real_endpoints(value: Any) -> Optional[tuple]:
@@ -744,7 +853,7 @@ def _expression(expression: str,
     messages = [message.get('text', '') for message in
                 (payload.get('messages') or []) if isinstance(message, dict)]
     return SearchResults([Result(record, used.as_sage)
-                          for record in records], messages)
+                          for record in records], messages, derived_results=payload.get('derived_results'))
 
 
 #: Anything search() accepts. Sage values are matched structurally, by

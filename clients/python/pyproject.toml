@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "numberdb"
-version = "0.1.10"
+version = "0.1.13"
 description = "Look a number up in NumberDB and find out whether it is already known"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -46,6 +46,7 @@ dependencies = []
 # its own separate reference. Drop the flag and that heading comes back.
 [project.optional-dependencies]
 docs = ["pdoc>=14"]
+yaml = ["PyYAML>=5.3"]
 
 [project.urls]
 Homepage = "https://numberdb.org"

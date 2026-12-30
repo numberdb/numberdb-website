@@ -290,7 +290,8 @@ carries
 | `.unreadable` | `list[Result]` | results whose value this version of the package cannot decode |
 | `.tables` | `list[Table]` | tables whose title matched, filled in by `search_text` alone |
 | `.tags` | `list[Tag]` | tags whose name matched, likewise |
-| `.total` | `int` | everything matched: numbers, tables and tags together. `len()` counts the numbers alone |
+| `.derived_results` | `list[dict]` | reviewed derived matches, including the recipe, parent keys, encoding, rigour and revision-pinned URL |
+| `.total` | `int` | primary and derived matches, tables and tags together. `len()` counts only primary number matches |
 
 A `Table` carries `.tid`, `.title`, `.url` and `.number_count`; a `Tag` carries
 `.name`, `.url`, `.table_count` and `.number_count`. Both are signposts;
@@ -359,7 +360,62 @@ from `numberdb.NumberDBError`, so a single `except` covers it;
 `TransportError`, `RateLimitError`, `UnauthorizedError` and `UnsupportedNumberError` are the
 specific cases.
 
+## Discovering existing tables
+
+Search and the complete lightweight catalogue serve different purposes: search
+finds names and related subjects; enumeration reveals what exists without
+guessing keywords or downloading all the numerical entries.
+
+```python
+catalogue = list(numberdb.list_tables())
+for table in catalogue:
+    print(table['tid'], table['title'], table['status'])
+
+details = numberdb.table_metadata('T99')['metadata']
+print(details.get('Definition'))
+```
+
+Related-table discovery (requires a server with the recommendation endpoint):
+
+```python
+suggestions = numberdb.related_tables('T99', limit=6)
+for table in suggestions['recommendations']:
+    print(table['tid'], table['title'], table['url'])
+```
+
+These are metadata-based suggestions, not claims of mathematical equality.
+Ranking evidence is retained internally, not included in this response.
+They use no user tracking. Check the returned
+`status`: an empty result can mean that the offline index needs a refresh.
+
+These functions also work through `import numberdb.sage as numberdb` and accept
+an explicit `client=`. `list_tables()` lazily follows pages in numeric T-number
+order; `page_size` defaults to 100 and may be 1–500. It returns dictionaries,
+not search-result objects. Published records include tags, current/reviewed
+revision IDs and digests, and review status.
+
+With your own configured key, `list_tables(include_drafts=True)` also includes
+basic listings for work in progress. Read access does not require API write
+permission. Draft tags and revision details are omitted from the catalogue;
+only the author or a board member can fetch a draft's metadata. No numerical
+entries or attachment contents are returned by either helper.
+
+Use metadata to compare definitions, conventions and coverage, not just titles.
+The metadata response is partial and mapping order is not preserved: fetch the
+full document with `table()` before preparing an edit. Never submit metadata as
+a replacement table. Reuse the catalogue during planning, but refresh before
+creating a draft: pagination walks live data rather than a frozen snapshot.
+
+The REST equivalents are `GET /api/tables` (follow `next_after` as `after` until
+null, not zero: T0 is a valid table) and `GET /api/table/T99/metadata`. See the
+[API reference](https://numberdb.org/api/docs#catalogue) for authentication and
+conditional GET. These endpoints also support clients without the new helpers.
+
 ## Adding numbers
+
+Before publishing, configure an API key and an explicit AI or non-AI
+[provenance declaration](#who-ran-the-publish). Missing declarations are refused
+before computation; read-only searches, previews and verification need none.
 
 Write the program that computes them, and publish it. That is the whole of
 writing — `numberdb.Generator` is the only public name involved, and what you
@@ -408,15 +464,14 @@ The careful things happen without being asked for:
   ... # -> '3/2 + i * -0.866025403784'
   ```
 
-  Exactness is *declared*, by handing over a `Fraction`, and never inferred
-  from a width. An interval that lands on a point is still an interval and is
-  written as one — `[3/2, 3/2]`, not `3/2` — so the page says which of the two
-  it is. Both assert the same number; only one of them is a rational, and the
-  difference is between *"I know this is 3/2"* and *"interval arithmetic
-  pinned this to 3/2"*. The reverse reading is the dangerous one: wrapping a
-  fixed-precision result in an interval field gives width zero and would
-  thereby claim exactness, which is how twenty-nine tables came to promise
-  digits nobody had proved.
+  Declare mathematically known exact components with `int` or `Fraction`.
+  Equal exact interval endpoints have the same meaning as that rational, so
+  the serializer writes `3/2`, not `[3/2, 3/2]`. This changes notation, not
+  the input object or the generator's rigour checks: a wrapped fixed-precision
+  result is still refused under `proven`. Explain the justification for
+  exactness in the method and evidence, not through redundant brackets.
+  Nonzero-width intervals are never collapsed to their midpoint or a nearby
+  rational.
 
   Note also that no number of digits makes a decimal expansion exact —
   `1.5000…` still means plus or minus one unit in the last place — so an
@@ -515,22 +570,54 @@ value = numberdb.assume_accurate(
 ### Who ran the publish
 
 A revision records what produced it: the generator, the versions of the package
-and of Sage, and -- when a tool submitted the run -- which one.
+and of Sage, and whether AI assisted the write. **Every content write requires
+both an engine and a model declaration.** For AI-assisted work, set the actual
+engine and exact model used, for example:
 
-```
-$ export NUMBERDB_ASSISTED_BY=claude-opus-5      # or codex-cli, or ...
+```console
+$ export NUMBERDB_ENGINE=codex-cli
+$ export NUMBERDB_MODEL=gpt-5.2
 $ sage -python generate.py --publish
 ```
 
-which is stored as `Zeta (numberdb=0.1.2, python=3.12.5, sage=10.9), assisted
-by claude-opus-5` and shown in the table's history and blame views.
+Use your actual engine and model, not these example names unless they apply.
+Existing campaigns that set both variables need no additional header. For an
+explicitly **non-AI** upload instead:
+
+```console
+$ export NUMBERDB_ENGINE=none
+$ export NUMBERDB_MODEL=none
+$ unset NUMBERDB_ASSISTED_BY
+$ sage -python generate.py --publish
+```
+
+Neither an absent variable nor a placeholder such as `unknown`, `not recorded`
+or `n/a` means non-AI. A partial declaration, including only one `none`, is
+refused locally before sending anything. The package does not guess the engine
+from the model or detect either from model settings.
+
+`Client.submit` adds and validates these declarations for POST/PUT requests to
+`/api/tables`, `/api/table/<tid>`, `/api/table/<tid>/entries` and
+`/api/table/<tid>/file/<name>`, including full-document edits, publish preflights
+and attachments. You can also pass explicit `X-Engine` and `X-Model` headers
+to `Client.submit`: caller headers override environment values per header,
+case-insensitively. Other campaign provenance (`NUMBERDB_RUN_ID`, pipeline,
+stage, effort, session, campaign, batch and machine) is propagated too; caller
+producer text and client-channel headers are preserved. Reads, leases and
+offers do not require this content-write declaration.
+
+`NUMBERDB_ASSISTED_BY` optionally adds a human-readable tool label to the
+producer text; `publish(assisted_by=...)` overrides that label for one run.
+Neither supplies a missing engine or model. An assistance label in the
+environment, publish argument or producer text conflicts with `none`/`none`
+and is refused, even when the publish would only attach source files. Generator
+names and software versions remain recorded alongside the declaration.
 
 Read from the environment rather than written into the generator, and
 deliberately: a name hard-coded in a file keeps claiming that tool's work after
 somebody else edits and republishes it, so it would record who wrote the file
-rather than who submitted the run. `publish(assisted_by=...)` overrides it for
-a caller that knows better. Unset means a person ran it, which needs no
-ceremony.
+rather than who submitted the run. An unset assistance label makes no claim
+about whether AI was used: only the explicit engine/model declaration does.
 
 The author is the person whose key published it. Authorship is accountability
 and a model can neither answer for a wrong value nor agree to the licence, so
@@ -597,6 +684,130 @@ if not report.ok:
 `publish`, `preview` and `verify` are reserved: a subclass that defines one is
 refused at the `class` statement rather than quietly replacing the way its own
 numbers get published.
+
+### Derived values from a saved revision (offline)
+
+For a complex table you need no generator code: run
+`python -m numberdb.components TABLE.yaml --components real,imag` with this SDK.
+It prepares the ordinary recipe, revision attachment and review request body in
+a new directory; it never submits them. JSON needs no dependencies; for YAML
+install the `yaml` extra. See the [table skill](https://numberdb.org/skill/references/computation.md).
+
+To submit the **first** recipes, read the authenticated table metadata before
+preparing your packet. Keep its `review_token`; don't fetch a replacement token
+to force a stale edit through. With the package's normal engine/model attribution:
+
+```python
+reply = client.submit("api/table/" + tid, proposal_json,
+                      headers={"Content-Type": "application/vnd.numberdb.derived-review+json",
+                               "X-Review-Token": base["review_token"]}, method="PUT")
+```
+
+Here `proposal_json` is the text of the prepared `proposal.json`. A single
+revision preserves the primary entries and existing files. Read back the head
+and attachment digests before doing anything else. A published table needs
+independent review; a draft must still be offered. See the
+[submission guide](https://numberdb.org/skill/references/submission.md).
+
+Keep **declarations** under `Derived values` in the table document and **occurrences**
+in the revision attachment named exactly `derived-values.jsonl`. Neither
+`Generator.derived_results(document)` (a list of dictionaries) nor
+`Generator.derived_results_jsonl(document)` (UTF-8 bytes) fetches, modifies or
+publishes the table. Do **not** add a `Derived results` section, replace
+`Numbers`, or pass the results to the primary entry API.
+
+```python
+>>> import numberdb
+>>> document = {'Parameters': {'model': {}}, 'Numbers': {'A': '3-i*4'},
+...             'Data properties': {'type': 'C', 'rigour': 'exact'},
+...             'Derived values': ['real-part', 'imaginary-part']}
+>>> generator = numberdb.Generator()
+>>> result = generator.derived_results(document)[1]
+>>> result['recipe'], result['key'], result['value']['encoding'], result['parents']
+('imaginary-part', {'model': 'A'}, '-4', {'source': {'model': 'A'}})
+>>> payload = generator.derived_results_jsonl(document)
+>>> len(payload.splitlines())
+2
+```
+
+For handoff, save `payload` with `Path('derived-values.jsonl').write_bytes(payload)`
+and retain the **full original document with its declaration**. Submission of the
+revision and attachment is a separate authorized step. Recompute from the actual
+revision after edits. The SDK hashes the declaration and the complete flat rows
+in sorted parent-role order, including inherited annotations; integer leaves are
+converted to decimal strings as in the site's YAML loader. Neither equal numbers
+at different addresses nor the same key in a different revision establishes freshness.
+
+- Choose `real-part`, `imaginary-part`, `modulus` or `squared-modulus` on a C
+  table. The signed projections retain their sign; the R outputs propagate the
+  stored uncertainty. No log, argument or new branch is computed.
+- `nats-to-bits` divides a real input (Z, Q or R) by an enclosure of
+  ln(2); label any per-iteration basis in the table definition and title.
+  A `select` map can restrict any library
+  recipe to exact named primary parameter strings.
+- A view with an `id` and `title` can declare ordered `axes`:
+  `{unit: [nats, bits]}` followed by `{component: [real-part, imaginary-part, modulus]}`.
+  Only this product is supported. Axis names must
+  not shadow primary parameter names. The author warrants that the stored complex
+  value is already in nats with the intended branch.
+- These operators accept finite integer/rational spellings, bare last-place-
+  uncertain decimals (including scientific notation), explicit endpoint pairs,
+  and real centre `+/-` radius. Complex inputs can use signed `i*coefficient`
+  or `coefficient*i` with scalar or interval components. Unsupported notations,
+  including measured standard uncertainties, are refused rather than interpreted
+  as bounds. Library outputs propagate the primary rigour, capping an enclosure
+  derived from an exact value at `proven`. Both methods take optional
+  `digits=1..500` for outward rounding, not a claim of achieved accuracy.
+- Use `{use: successive-ratio, with: {index: n}}` for adjacent terms of the
+  same sequence, or `{use: factorial-normalized, with: {index: n}}` for
+  division by $n!$. Neither uses the previous displayed row.
+- `complex-roots` delegates to the offline exact-coefficient root
+  evaluator (SageMath QQbar for nonconstant polynomials). The key adds `root`;
+  each member has its own type, enclosure and multiplicity. Limits include
+  degree 16, 256-bit coefficient numerators/denominators and `digits=1..200`.
+  A nonzero constant has no roots; the zero polynomial is a refusal.
+
+For a local recipe declare an `id`, `title` and
+`custom: {definition: ..., type: R}` instead of `use`. Override
+`custom_derived_values(self, recipe, declaration, rows, *, digits)`
+in your own trusted generator. `rows` are detached flat primary records, not
+previous results. **You** implement the pairing, formula and any domain checks;
+the SDK does not run an expression from YAML. For example, for square numbers
+at indices `"3"` and `"5"`, a two-step divided difference is:
+
+```python
+def custom_derived_values(self, recipe, declaration, rows, *, digits):
+    from fractions import Fraction
+    if recipe != 'two-step-slope':
+        raise ValueError(recipe)
+    by_index = {row['params']['n']: row for row in rows}
+    for index, left in by_index.items():
+        right = by_index.get(str(int(index) + 2))
+        if right is not None:
+            slope = (Fraction(right['number']) - Fraction(left['number'])) / 2
+            yield {'key': {'n': index},
+                   'parents': {'left': left['params'], 'right': right['params']},
+                   'value': {'type': 'Q', 'encoding': str(slope), 'rigour': 'exact'}}
+```
+
+The hook's `value` is an explicit Z/Q/R/C wire record, not a Python float;
+optional `multiplicity` is a positive integer. Its keys distinguish occurrences
+even if they have the same parents or value. Named roles may reference the same
+row; missing or ambiguous parents, duplicate output identities, rigour upgrades,
+malformed values and unknown library operations are errors. A failure returns
+no partial file. The attachment is limited to 5,000 records and 2 MiB;
+individual result encodings are limited to 4,096 characters, and scalar
+decimal exponents to magnitudes of at most 4,000.
+
+### Derived coverage and multiple inputs
+
+For a successive ratio, use the actual index `n-1`, not the previous row in file
+order, and name both parents. Do not require one output for each primary row.
+For a total standard recipe on a subset, e.g.
+`{use: nats-to-bits, select: {quantity: entropy}}`, the generator and server
+require exactly one result for each selected numerical row. Do not specify a
+coverage flag or recipe version in the authoring list.
+See [derived coverage](../../docs/design/derived-coverage.md) for examples.
 
 ## Rate limits and API keys
 
