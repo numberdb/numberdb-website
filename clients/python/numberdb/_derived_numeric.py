@@ -99,6 +99,31 @@ def encode(bounds, digits, rigour):
     return {'type': 'R', 'encoding': encoding, 'rigour': rigour}
 
 
+def affine(parts, declaration, digits, rigour):
+    from ._write import _complex_text
+
+    scale_real, scale_imag = map(Fraction, declaration['scale'])
+    shift_real, shift_imag = map(Fraction, declaration['offset'])
+    real = parts[0]
+    imag = parts[1] if len(parts) == 2 else (0, 0)
+
+    def coordinate(horizontal, vertical, shift):
+        first = sorted(horizontal * end for end in real)
+        second = sorted(vertical * end for end in imag)
+        return tuple(left + right + shift for left, right in zip(first, second))
+
+    rectangle = (coordinate(scale_real, -scale_imag, shift_real),
+                 coordinate(scale_imag, scale_real, shift_imag))
+    if 'component' in declaration:
+        return encode(project(rectangle, declaration['component'], digits), digits, rigour)
+    real_value = encode(rectangle[0], digits, rigour)
+    if declaration['output']['type'] == 'R':
+        return real_value
+    imag_value = encode(rectangle[1], digits, rigour)
+    return {'type': 'C', 'encoding': _complex_text(real_value['encoding'], imag_value['encoding']),
+            'rigour': 'proven' if 'proven' in (real_value['rigour'], imag_value['rigour']) else rigour}
+
+
 def scalar_bounds(operation, bounds, digits):
     lower, upper = bounds
     if operation == 'negative':

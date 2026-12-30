@@ -6,7 +6,7 @@ import json
 from math import factorial
 import re
 
-from numberdb_recipe_schema import COMPONENT, SCALAR, expand
+from numberdb_recipe_schema import COMPONENT, SCALAR, expand, selected
 
 from . import _derived_numeric as numeric
 from ._generate import COMPUTED_LEVELS, RIGOUR_LEVELS
@@ -138,10 +138,10 @@ def _axis(axis):
 def _sequence(decl, rows, props, digits):
     index = decl['index']
     kind = props['type']
-    selected = {}
+    terms = {}
     for row in rows:
         params = row['params']
-        if 'number' not in row or not all(params[field] == value for field, value in decl.get('select', {}).items()):
+        if 'number' not in row or not selected(decl.get('select', {}), params):
             continue
         if not re.fullmatch(r'-?(?:0|[1-9][0-9]{0,79})', params[index]) or params[index] == '-0':
             raise ValueError('sequence view needs canonical integer indices')
@@ -153,8 +153,8 @@ def _sequence(decl, rows, props, digits):
         bounds, = numeric.parse(kind, row['number'])
         if level == 'exact' and bounds[0] != bounds[1]:
             raise ValueError('inexact primary encoding in an exact sequence')
-        selected[group, place] = (params, bounds, level)
-    for (group, place), (params, bounds, level) in selected.items():
+        terms[group, place] = (params, bounds, level)
+    for (group, place), (params, bounds, level) in terms.items():
         if decl['using'] == 'sequence/factorial-normalized@1':
             if not 0 <= place <= 1000:
                 raise ValueError('factorial-normalized supports indices 0 through 1000')
@@ -162,7 +162,7 @@ def _sequence(decl, rows, props, digits):
             interval = tuple(bound / divisor for bound in bounds)
             parents = {'source': params}
         else:
-            previous = selected.get((group, place - 1))
+            previous = terms.get((group, place - 1))
             if previous is None or previous[1] == (0, 0):
                 continue
             old_params, denominator, old_level = previous
@@ -180,6 +180,7 @@ def _sequence(decl, rows, props, digits):
 
 def _library(decl, rows, names, props, digits):
     using = decl.get('using')
+    affine = using == 'scalar/affine@1'
     scalar = next((name for name in SCALAR if using == 'scalar/' + name + '@1'), None)
     single = next((component for name, component in COMPONENT.items() if using == 'complex/' + name + '@1'), None)
     fields = {'version', 'title', 'description', 'caption', 'select', 'coverage'}
@@ -197,6 +198,8 @@ def _library(decl, rows, names, props, digits):
             raise ValueError('invalid sequence declaration or index parameter')
         yield from _sequence(decl, rows, props, digits)
         return
+    elif affine:
+        fields.update(('using', 'scale', 'offset', 'component', 'output'))
     elif single or scalar:
         fields.add('using')
     elif using == PROJECT:
@@ -225,18 +228,20 @@ def _library(decl, rows, names, props, digits):
         raise ValueError('derived axis collides with a primary parameter or another axis')
     kind = props.get('type')
     allowed_types = ('Z[]', 'Q[]') if using == ROOTS else ('Z', 'Q', 'R') if using == ENTROPY or scalar else ('C',)
+    if affine:
+        allowed_types = ('Z', 'Q', 'R', 'C')
     if kind not in allowed_types:
         raise ValueError('incompatible primary type for the declared operation')
-    select = dict(_identity(decl.get('select', {})))
+    select = decl.get('select', {})
     if not names.issuperset(select):
         raise ValueError('select refers to an unknown primary parameter')
 
     for row in rows:
         params = row['params']
-        if not all(params[key] == value for key, value in select.items()):
+        if not selected(select, params):
             continue
         rigour = row.get('rigour', props.get('rigour'))
-        if rigour not in (RIGOUR_LEVELS if scalar else COMPUTED_LEVELS):
+        if rigour not in (RIGOUR_LEVELS if scalar or affine else COMPUTED_LEVELS):
             raise ValueError('missing/unsupported computational rigour')
         parents = {'source': params}
         if using == ROOTS:
@@ -258,6 +263,9 @@ def _library(decl, rows, names, props, digits):
             raise ValueError('source %r: %s' % (params, error)) from error
         if rigour == 'exact' and any(lower != upper for lower, upper in parts):
             raise ValueError('inexact primary encoding in an exact table')
+        if affine:
+            yield dict(key=params, parents=parents, value=numeric.affine(parts, decl, digits, rigour))
+            continue
         if scalar:
             bounds = numeric.scalar_bounds(scalar, parts[0], digits)
             value = numeric.encode(bounds, digits, rigour)
@@ -319,6 +327,8 @@ def materialize(generator, document, digits):
     total_bytes = 0
     for slug, decl in recipes.items():
         _mapping(decl, 'recipe')
+        if not compact and decl.get('using') == 'scalar/affine@1':
+            raise ValueError('declare affine via the standard use: affine shorthand')
         if (not SLUG.fullmatch(slug) or not isinstance(decl.get('title'), str)
                 or not 0 < len(decl['title'].strip()) <= 256 or len(canonical(decl)) > 16384):
             raise ValueError('recipe requires a slug and title')
@@ -329,11 +339,11 @@ def materialize(generator, document, digits):
         if 'coverage' in decl:
             if decl['coverage'] != 'one-per-selected-source':
                 raise ValueError('unknown derived coverage')
-            select = dict(_identity(decl.get('select', {})))
+            select = decl.get('select', {}) if compact else dict(_identity(decl.get('select', {})))
             if not names.issuperset(select):
                 raise ValueError('select refers to an unknown primary parameter')
             remaining = {identity for identity, row in index.items() if 'number' in row and
-                         all(row['params'][name] == value for name, value in select.items())}
+                         selected(select, row['params'])}
         custom = 'using' not in decl and 'axes' not in decl
         roles = set(_mapping(decl['inputs'], 'inputs')) if custom and 'inputs' in decl else None
         if custom:
@@ -341,7 +351,7 @@ def materialize(generator, document, digits):
                 raise ValueError('declare the custom expression or evaluator')
             rows = list(index.values())
             if compact and 'select' in decl:
-                rows = [row for row in rows if all(row['params'][field] == value for field, value in decl['select'].items())]
+                rows = [row for row in rows if selected(decl['select'], row['params'])]
             stream = generator.custom_derived_values(slug, deepcopy(decl), deepcopy(rows), digits=digits)
         else:
             rows = (row for row in index.values() if 'number' in row) if compact else index.values()

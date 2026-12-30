@@ -23,6 +23,46 @@ def test_four_independently_named_complex_views_with_no_redundant_key():
     assert Generator().derived_results({**table, 'Derived values': ['real-part']}) == rows[:1]
 
 
+def test_affine_lift_selection_and_direct_squared_modulus():
+    options = {'scale': 'i', 'offset': '2/4'}
+    views = [{'use': 'affine', 'id': 'zero', 'with': options, 'select': {'n': {'between': [2, 2]}}},
+             {'use': 'affine', 'id': 'norm', 'with': {**options, 'take': 'squared-modulus'}}]
+    table = example('R', {'1': '[-2,1]', '2': '3'}, views)
+    table['Data properties']['rigour'] = 'measured'
+    rows = Generator().derived_results(table)
+    assert [(row['recipe'], row['key'], row['value']['type'], row['value']['encoding']) for row in rows] == [
+        ('zero', {'n': '2'}, 'C', '1/2 + i * 3'), ('norm', {'n': '1'}, 'R', '[0.25, 4.25]'),
+        ('norm', {'n': '2'}, 'R', '37/4')]
+    assert all(row['parents'] == {'source': row['key']} and row['value']['rigour'] == 'measured' for row in rows)
+    assert expand(views, table['Parameters'], table['Data properties'])['zero']['offset'] == ['1/2', '0']
+
+
+def test_gaussian_affine_image_bounds_and_real_image():
+    options = {'scale': {'real': '-2', 'imag': '3/2'}, 'offset': '-i'}
+    table = example('C', {'1': '[-1,2] + i * [2,4]'}, [{'use': 'affine', 'with': options}])
+    table['Data properties']['rigour'] = 'proven'
+    row, = Generator().derived_results(table)
+    assert parse('C', row['value']['encoding']) == ((-10, -1), (Fraction(-21, 2), -2))
+    row, = Generator().derived_results(example('Q', {'1': '1/3'}, [
+        {'use': 'affine', 'with': {'scale': '-3/2', 'offset': 1}}]))
+    assert row['value'] == {'type': 'R', 'rigour': 'exact', 'encoding': '1/2'}
+
+
+@pytest.mark.parametrize('options', [{}, {'scale': '0'}, {'offset': 'pi'}, {'scale': '1/0'},
+                                     {'offset': {'real': '1'}}, {'offset': 'n/2'}, {'scale': '0.5'},
+                                     {'scale': [1, 2]}, {'scale': 'i', 'take': 'abs'},
+                                     {'scale': '2', 'take': 'real-part'}])
+def test_affine_refuses_ambiguous_or_unimplemented_options(options):
+    with pytest.raises(ValueError):
+        expand([{'use': 'affine', 'with': options}], {}, {'type': 'R'})
+
+
+@pytest.mark.parametrize('kind,limits', [('R', [1, 2]), ('Z', ['01', 2]), ('Z', [2, 1]), ('Z', [1])])
+def test_bounded_selection_requires_ordered_exact_integer_indices(kind, limits):
+    with pytest.raises(ValueError):
+        expand([{'use': 'negative', 'select': {'n': {'between': limits}}}], {'n': {'type': kind}}, {'type': 'R'})
+
+
 def test_entropy_selection_and_ordered_axes():
     table = example('R', {'entropy': '1', 'radius': '5'},
                     [{'use': 'nats-to-bits', 'select': {'quantity': 'entropy'}}], ('quantity',))

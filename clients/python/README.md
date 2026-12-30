@@ -745,13 +745,21 @@ at different addresses nor the same key in a different revision establishes fres
   `definition` can explain the formula and convention. Reciprocal refuses an
   enclosure containing zero; `ln` requires a strictly positive enclosure.
   The exponential and logarithm use outward bounds without upgrading input evidence.
+- `- {use: affine, id: zero, title: Complex zero, with: {scale: i, offset: '1/2'}}`
+  maps a height to one half plus i times that height. Coefficients are exact:
+  integers, fractions, ±i (write `i` or `-i`), or a `{real, imag}` mapping
+  of rational components. Specify a nonzero scale or an offset (defaults 1
+  and 0). For a separate scalar view, add `take: modulus` or
+  `take: squared-modulus` to its affine options. It uses the transformed
+  box before output rounding, not another stored result.
 - Choose `real-part`, `imaginary-part`, `modulus` or `squared-modulus` on a C
   table. The signed projections retain their sign; the R outputs propagate the
   stored uncertainty. No log, argument or new branch is computed.
 - `nats-to-bits` divides a real input (Z, Q or R) by an enclosure of
   ln(2); label any per-iteration basis in the table definition and title.
   A `select` map can restrict any library
-  recipe to exact named primary parameter strings.
+  recipe to exact named primary parameter strings, or to an inclusive range
+  on a Z parameter, e.g. `select: {n: {between: [7, 1000]}}`.
 - A view with an `id` and `title` can declare ordered `axes`:
   `{unit: [nats, bits]}` followed by `{component: [real-part, imaginary-part, modulus]}`.
   Only this product is supported. Axis names must
