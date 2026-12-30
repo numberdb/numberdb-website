@@ -5,10 +5,16 @@ import re
 
 COMPONENT = {'real-part': 'real', 'imaginary-part': 'imag', 'modulus': 'modulus',
              'squared-modulus': 'modulus-squared'}
+SCALAR = {
+    'reciprocal': ('Reciprocal', r'The reciprocal $1/x$ of the source value $x$.'),
+    'negative': ('Negative', r'The additive inverse $-x$ of the source value $x$.'),
+    'exp': ('Exponential', r'The natural exponential $e^x$ of the source value $x$.'),
+    'ln': ('Natural logarithm', r'The natural logarithm $\ln(x)$ of the positive source value $x$.'),
+}
 TITLES = {'real-part': 'Real part', 'imaginary-part': 'Imaginary part', 'modulus': 'Modulus',
           'squared-modulus': 'Squared modulus', 'nats-to-bits': 'Entropy in bits',
           'factorial-normalized': 'Factorial normalization', 'successive-ratio': 'Successive ratio',
-          'complex-roots': 'Distinct complex roots'}
+          'complex-roots': 'Distinct complex roots', **{name: item[0] for name, item in SCALAR.items()}}
 SLUG = re.compile(r'[a-z][a-z0-9-]{0,79}')
 
 
@@ -32,6 +38,7 @@ def expand(views, parameters, properties):
         allowed = {'id', 'title', 'select', mode}
         if mode == 'use':
             allowed.add('with')
+            allowed.add('definition')
         use = item.get('use')
         if mode == 'use':
             _check(isinstance(use, str) and use in TITLES, 'unknown standard recipe: %s' % use)
@@ -85,7 +92,11 @@ def expand(views, parameters, properties):
                 spec['coverage'] = 'one-per-selected-source'
         else:
             _check(not options, 'this recipe takes no options')
-            if use in COMPONENT:
+            if use in SCALAR:
+                _check(kind in ('Z', 'Q', 'R'), use + ' requires real scalar inputs')
+                spec.update(using='scalar/' + use + '@1', coverage='one-per-selected-source',
+                            description=SCALAR[use][1])
+            elif use in COMPONENT:
                 _check(kind == 'C', use + ' requires complex primary data')
                 spec.update(using='complex/' + use + '@1', coverage='one-per-selected-source')
             elif use == 'nats-to-bits':
@@ -97,5 +108,10 @@ def expand(views, parameters, properties):
                        'complex-roots requires a univariate polynomial and a free root selector')
                 spec.update(using='polynomial/complex-roots@1',
                             input={'coefficient-ring': kind[:-2], 'variables': '1'})
+        if 'definition' in item:
+            definition = item['definition']
+            _check(isinstance(definition, str) and 0 < len(definition.strip()) <= 2048,
+                   'expected a nonempty definition of at most 2048 characters')
+            spec['description'] = definition
         result[name] = spec
     return result

@@ -99,6 +99,40 @@ def encode(bounds, digits, rigour):
     return {'type': 'R', 'encoding': encoding, 'rigour': rigour}
 
 
+def scalar_bounds(operation, bounds, digits):
+    lower, upper = bounds
+    if operation == 'negative':
+        return -upper, -lower
+    if operation == 'reciprocal':
+        if lower <= 0 <= upper:
+            raise ValueError('reciprocal enclosure contains zero')
+        return 1 / upper, 1 / lower
+    if operation == 'ln':
+        if lower <= 0:
+            raise ValueError('ln needs a strictly positive enclosure')
+        exact_input, exact_output = 1, 0
+    elif operation == 'exp':
+        if lower < -9200 or upper > 9200:
+            raise ValueError('exp outside supported decimal output range')
+        exact_input, exact_output = 0, 1
+    else:
+        raise ValueError('unknown scalar operation')
+    context = Context(prec=digits + 12)
+    evaluate = context.ln if operation == 'ln' else context.exp
+
+    def endpoint(value, upper_bound):
+        if value == exact_input:
+            return Fraction(exact_output)
+        if operation == 'ln' and abs(value - 1) <= Fraction(1, 10 ** digits):
+            return value - 1 if upper_bound else (value - 1) / value
+        argument = _rounded(value, context.prec, ROUND_CEILING if upper_bound else ROUND_FLOOR)
+        rounded = evaluate(argument)
+        outward = context.next_plus(rounded) if upper_bound else context.next_minus(rounded)
+        return Fraction(outward)
+
+    return endpoint(lower, False), endpoint(upper, True)
+
+
 @lru_cache(maxsize=8)
 def _bits_factor(digits):
     """Reciprocate the two neighbours of the correctly rounded ln(2)."""

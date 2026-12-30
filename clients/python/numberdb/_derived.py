@@ -6,7 +6,7 @@ import json
 from math import factorial
 import re
 
-from numberdb_recipe_schema import COMPONENT, expand
+from numberdb_recipe_schema import COMPONENT, SCALAR, expand
 
 from . import _derived_numeric as numeric
 from ._generate import COMPUTED_LEVELS, RIGOUR_LEVELS
@@ -180,6 +180,7 @@ def _sequence(decl, rows, props, digits):
 
 def _library(decl, rows, names, props, digits):
     using = decl.get('using')
+    scalar = next((name for name in SCALAR if using == 'scalar/' + name + '@1'), None)
     single = next((component for name, component in COMPONENT.items() if using == 'complex/' + name + '@1'), None)
     fields = {'version', 'title', 'description', 'caption', 'select', 'coverage'}
     output_spec = decl.get('output', {})
@@ -196,7 +197,7 @@ def _library(decl, rows, names, props, digits):
             raise ValueError('invalid sequence declaration or index parameter')
         yield from _sequence(decl, rows, props, digits)
         return
-    elif single:
+    elif single or scalar:
         fields.add('using')
     elif using == PROJECT:
         fields.update(('using', 'choices'))
@@ -223,7 +224,7 @@ def _library(decl, rows, names, props, digits):
     if names.intersection(axis_names) or len(set(axis_names)) != len(axis_names):
         raise ValueError('derived axis collides with a primary parameter or another axis')
     kind = props.get('type')
-    allowed_types = ('Z[]', 'Q[]') if using == ROOTS else ('Z', 'Q', 'R') if using == ENTROPY else ('C',)
+    allowed_types = ('Z[]', 'Q[]') if using == ROOTS else ('Z', 'Q', 'R') if using == ENTROPY or scalar else ('C',)
     if kind not in allowed_types:
         raise ValueError('incompatible primary type for the declared operation')
     select = dict(_identity(decl.get('select', {})))
@@ -235,7 +236,7 @@ def _library(decl, rows, names, props, digits):
         if not all(params[key] == value for key, value in select.items()):
             continue
         rigour = row.get('rigour', props.get('rigour'))
-        if rigour not in COMPUTED_LEVELS:
+        if rigour not in (RIGOUR_LEVELS if scalar else COMPUTED_LEVELS):
             raise ValueError('missing/unsupported computational rigour')
         parents = {'source': params}
         if using == ROOTS:
@@ -257,6 +258,13 @@ def _library(decl, rows, names, props, digits):
             raise ValueError('source %r: %s' % (params, error)) from error
         if rigour == 'exact' and any(lower != upper for lower, upper in parts):
             raise ValueError('inexact primary encoding in an exact table')
+        if scalar:
+            bounds = numeric.scalar_bounds(scalar, parts[0], digits)
+            value = numeric.encode(bounds, digits, rigour)
+            if scalar in ('negative', 'reciprocal') and kind in ('Z', 'Q'):
+                value['type'] = kind if scalar == 'negative' else 'Q'
+            yield dict(key=params, parents=parents, value=value)
+            continue
         if using == ENTROPY:
             yield dict(key=params, parents=parents,
                        value=numeric.encode(numeric.in_bits(parts[0], digits), digits, rigour))

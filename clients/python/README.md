@@ -738,6 +738,13 @@ in sorted parent-role order, including inherited annotations; integer leaves are
 converted to decimal strings as in the site's YAML loader. Neither equal numbers
 at different addresses nor the same key in a different revision establishes freshness.
 
+- For a real scalar (Z, Q or R), opt into `reciprocal`, `negative`, `exp`
+  or `ln` only when it represents a meaningful quantity. Give it a domain
+  name without implementing a generator hook, for example
+  `- {use: reciprocal, id: generating-function-radius, title: Radius of convergence}`.
+  `definition` can explain the formula and convention. Reciprocal refuses an
+  enclosure containing zero; `ln` requires a strictly positive enclosure.
+  The exponential and logarithm use outward bounds without upgrading input evidence.
 - Choose `real-part`, `imaginary-part`, `modulus` or `squared-modulus` on a C
   table. The signed projections retain their sign; the R outputs propagate the
   stored uncertainty. No log, argument or new branch is computed.

@@ -1,4 +1,5 @@
 from copy import deepcopy
+from fractions import Fraction
 import pytest
 
 from numberdb import Generator
@@ -62,6 +63,46 @@ def test_custom_and_standard_views_can_coexist():
     doc = example('C', {'1': '3+4i', '2': '0'}, ['real-part', {'id': 'twice-real', 'title': 'Example',
                   'select': {'n': '1'}, 'custom': {'definition': 'Twice the real part', 'type': 'Z'}}])
     assert len(Special().derived_results(doc)) == 3
+
+
+@pytest.mark.parametrize('name,source,kind,result', [
+    ('negative', '3', 'Z', '-3'), ('reciprocal', '-3/2', 'Q', '-2/3'),
+    ('exp', '0', 'R', '1'), ('ln', '1', 'R', '0')])
+def test_exact_scalar_operations(name, source, kind, result):
+    row, = Generator().derived_results(example(kind, {'1': source}, [name]))
+    assert row['value'] == {'type': kind, 'encoding': result, 'rigour': 'exact'}
+    assert row['parents']['source'] == row['key']
+
+
+def test_named_reciprocal_preserves_measured_interval():
+    view = {'id': 'radius', 'use': 'reciprocal', 'title': 'Radius of convergence',
+            'definition': r'The radius $\rho=1/\gamma$.'}
+    doc = example('R', {'1': '[-4,-2]'}, [view])
+    doc['Data properties']['rigour'] = 'measured'
+    row, = Generator().derived_results(doc)
+    assert row['recipe'] == 'radius' and row['value']['rigour'] == 'measured'
+    assert parse('R', row['value']['encoding']) == ((Fraction(-1, 2), Fraction(-1, 4)),)
+
+
+@pytest.mark.parametrize('name,source', [('reciprocal', '[-1,1]'), ('ln', '[0,2]'), ('exp', '10000')])
+def test_undefined_scalar_refuses_whole_recipe(name, source):
+    doc = example('R', {'1': source}, [name])
+    doc['Data properties']['rigour'] = 'proven'
+    with pytest.raises(ValueError):
+        Generator().derived_results(doc)
+
+
+def test_elementary_transcendentals_are_outward_rounded():
+    for name, source, prefix in [('exp', '1', '2.71828182845904523536028747135266249775724709369995'),
+                                 ('ln', '2', '0.69314718055994530941723212145817656807550013436025')]:
+        row, = Generator().derived_results(example('Q', {'1': source}, [name]), digits=32)
+        (lower, upper), = parse('R', row['value']['encoding'])
+        assert lower <= Fraction(prefix) < Fraction(prefix) + Fraction(1, 10**50) <= upper
+        assert upper - lower < Fraction(1, 10**30) and row['value']['rigour'] == 'proven'
+    delta = Fraction(1, 10**180)
+    row, = Generator().derived_results(example('Q', {'1': str(1 + delta)}, ['ln']))
+    (lower, upper), = parse('R', row['value']['encoding'])
+    assert 0 < lower <= delta / (1 + delta) < delta <= upper < 2 * delta
 
 
 @pytest.mark.parametrize('views', [
