@@ -7,8 +7,10 @@ from math import factorial
 import re
 
 from numberdb_recipe_schema import COMPONENT, SCALAR, expand, selected
+from numberdb_recipe_schema.polynomial_eval import OPERATION as EVAL, evaluated_value
 
 from . import _derived_numeric as numeric
+from ._polynomial import ExactPolynomial
 from ._generate import COMPUTED_LEVELS, RIGOUR_LEVELS
 
 
@@ -198,6 +200,8 @@ def _library(decl, rows, names, props, digits):
             raise ValueError('invalid sequence declaration or index parameter')
         yield from _sequence(decl, rows, props, digits)
         return
+    elif using == EVAL:
+        fields.update(('using', 'at', 'variables', 'scale', 'normalise', 'polynomial-output'))
     elif affine:
         fields.update(('using', 'scale', 'offset', 'component', 'output'))
     elif single or scalar:
@@ -228,6 +232,8 @@ def _library(decl, rows, names, props, digits):
         raise ValueError('derived axis collides with a primary parameter or another axis')
     kind = props.get('type')
     allowed_types = ('Z[]', 'Q[]') if using == ROOTS else ('Z', 'Q', 'R') if using == ENTROPY or scalar else ('C',)
+    if using == EVAL:
+        allowed_types = ('Z[]', 'Q[]')
     if affine:
         allowed_types = ('Z', 'Q', 'R', 'C')
     if kind not in allowed_types:
@@ -257,6 +263,12 @@ def _library(decl, rows, names, props, digits):
             continue
         if row.get('type', kind) != kind:
             raise ValueError('source %r: conflicting row type; expected a %s table' % (params, kind))
+        if using == EVAL:
+            if 'number' not in row:
+                continue
+            result_type, encoding = evaluated_value(row['number'], decl, kind, ExactPolynomial)
+            yield dict(key=params, parents=parents, value=dict(type=result_type, encoding=encoding, rigour=rigour))
+            continue
         try:
             parts = numeric.parse(kind, row.get('number'))
         except ValueError as error:
@@ -329,6 +341,8 @@ def materialize(generator, document, digits):
         _mapping(decl, 'recipe')
         if not compact and decl.get('using') == 'scalar/affine@1':
             raise ValueError('declare affine via the standard use: affine shorthand')
+        if not compact and decl.get('using') == EVAL:
+            raise ValueError('declare polynomial evaluation with use: eval')
         if (not SLUG.fullmatch(slug) or not isinstance(decl.get('title'), str)
                 or not 0 < len(decl['title'].strip()) <= 256 or len(canonical(decl)) > 16384):
             raise ValueError('recipe requires a slug and title')
@@ -386,7 +400,12 @@ def materialize(generator, document, digits):
                 raise ValueError('value must declare type, encoding and recognised rigour')
             if not isinstance(value['encoding'], str) or len(value['encoding']) > 4096:
                 raise ValueError('invalid or oversized result encoding')
-            intervals = numeric.parse(value['type'], value['encoding'])
+            if value['type'] in ('Z[]', 'Q[]'):
+                if decl.get('using') != EVAL or not decl.get('polynomial-output'):
+                    raise ValueError('polynomial output requires a polynomial substitution recipe')
+                intervals = ()
+            else:
+                intervals = numeric.parse(value['type'], value['encoding'])
             if value['rigour'] == 'exact' and any(low != high for low, high in intervals):
                 raise ValueError('exact rigour requires exact components')
             for _, source in inputs:

@@ -3,6 +3,8 @@
 import re
 from fractions import Fraction
 
+from .polynomial_eval import evaluation_spec
+
 
 COMPONENT = {'real-part': 'real', 'imaginary-part': 'imag', 'modulus': 'modulus',
              'squared-modulus': 'modulus-squared'}
@@ -12,7 +14,7 @@ SCALAR = {
     'exp': ('Exponential', r'The natural exponential $e^x$ of the source value $x$.'),
     'ln': ('Natural logarithm', r'The natural logarithm $\ln(x)$ of the positive source value $x$.'),
 }
-TITLES = {'affine': 'Affine image', 'real-part': 'Real part', 'imaginary-part': 'Imaginary part', 'modulus': 'Modulus',
+TITLES = {'eval': 'Polynomial evaluation', 'affine': 'Affine image', 'real-part': 'Real part', 'imaginary-part': 'Imaginary part', 'modulus': 'Modulus',
           'squared-modulus': 'Squared modulus', 'nats-to-bits': 'Entropy in bits',
           'factorial-normalized': 'Factorial normalization', 'successive-ratio': 'Successive ratio',
           'complex-roots': 'Distinct complex roots', **{name: item[0] for name, item in SCALAR.items()}}
@@ -128,6 +130,9 @@ def expand(views, parameters, properties):
                        and len(selected) == len(set(selected)), 'invalid or colliding ' + axis + ' axis')
                 resolved.append({'name': axis, 'using': operation, 'choices': [choices[value] for value in selected]})
             spec['axes'] = resolved
+        elif use == 'eval':
+            _check(kind in ('Z[]', 'Q[]'), 'eval requires polynomial primary entries over Z or Q')
+            spec.update(evaluation_spec(options))
         elif use == 'affine':
             _check(kind in ('Z', 'Q', 'R', 'C') and set(options) <= {'scale', 'offset', 'take'}
                    and set(options) & {'scale', 'offset'}, 'affine needs a numerical input and a scale or offset')
